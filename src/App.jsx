@@ -17,7 +17,17 @@ import {
   CheckCircle2,
   RotateCcw,
   HelpCircle,
-  Building2
+  Building2,
+  User,
+  UserPlus,
+  Mail,
+  Phone,
+  Lock,
+  Eye,
+  EyeOff,
+  ShieldCheck,
+  LogIn,
+  LogOut
 } from 'lucide-react';
 import './index.css';
 
@@ -480,6 +490,74 @@ const SEMESTERS = [
   '8th Semester'
 ];
 
+const USERS_STORAGE_KEY = 'vtu_pyq_registered_users';
+const SESSION_STORAGE_KEY = 'vtu_pyq_current_session';
+const ACTIVE_TAB_STORAGE_KEY = 'vtu_pyq_active_tab';
+const RESTORABLE_TABS = ['home', 'analyze', 'features', 'how-it-works', 'about', 'profile'];
+
+function getRegisteredUsers() {
+  try {
+    const raw = localStorage.getItem(USERS_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveRegisteredUsers(users) {
+  try {
+    localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(users));
+  } catch {
+    // Ignore storage errors in restricted environments
+  }
+}
+
+function getSavedSession() {
+  try {
+    const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveSession(user) {
+  try {
+    if (user) {
+      localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(user));
+    } else {
+      localStorage.removeItem(SESSION_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors in restricted environments
+  }
+}
+
+function getSavedTab(hasSession) {
+  if (!hasSession) return 'register';
+  try {
+    const saved = localStorage.getItem(ACTIVE_TAB_STORAGE_KEY);
+    if (saved && RESTORABLE_TABS.includes(saved)) {
+      return saved;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return 'home';
+}
+
+function saveActiveTab(tabName) {
+  try {
+    if (tabName && RESTORABLE_TABS.includes(tabName)) {
+      localStorage.setItem(ACTIVE_TAB_STORAGE_KEY, tabName);
+    } else if (!tabName) {
+      localStorage.removeItem(ACTIVE_TAB_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 // Subject-specific deep analysis generator (handles every VTU subject across 1st–8th Sem)
 function buildSubjectAnalysis(department, semester, subject) {
   const lower = subject.toLowerCase();
@@ -681,7 +759,11 @@ function buildSubjectAnalysis(department, semester, subject) {
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState('home');
+  // Restore persisted session so browser refresh keeps the user logged in on their current page
+  const [currentUser, setCurrentUser] = useState(() => getSavedSession());
+  const isAuthenticated = Boolean(currentUser);
+
+  const [activeTab, setActiveTab] = useState(() => getSavedTab(Boolean(getSavedSession())));
   const [selectedScheme, setSelectedScheme] = useState('2022');
 
   const [department, setDepartment] = useState(DEPARTMENTS[0]);
@@ -692,6 +774,122 @@ export default function App() {
   const [selectedFile, setSelectedFile] = useState(null);
   const [isDragging, setIsDragging] = useState(false);
   const [reportData, setReportData] = useState(null);
+  const [resultSection, setResultSection] = useState('analysis');
+
+  // Frontend authentication form state.
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [authMessage, setAuthMessage] = useState('');
+  const [authError, setAuthError] = useState('');
+
+  const openAuthPage = (mode, message = '') => {
+    setAuthMessage(message);
+    setAuthError('');
+    setShowPassword(false);
+    setShowConfirmPassword(false);
+    setActiveTab(mode);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleRegister = (event) => {
+    event.preventDefault();
+    setAuthMessage('');
+    setAuthError('');
+
+    const form = new FormData(event.currentTarget);
+    const name = String(form.get('fullName') || '').trim();
+    const phone = String(form.get('phone') || '').trim();
+    const email = String(form.get('email') || '').trim().toLowerCase();
+    const password = String(form.get('password') || '');
+    const confirmPassword = String(form.get('confirmPassword') || '');
+
+    if (!name || !phone || !email || !password || !confirmPassword) {
+      setAuthError('Please complete all required fields.');
+      return;
+    }
+    if (!/^\d{10}$/.test(phone)) {
+      setAuthError('Enter a valid 10-digit phone number.');
+      return;
+    }
+    if (password.length < 8) {
+      setAuthError('Password must contain at least 8 characters.');
+      return;
+    }
+    if (password !== confirmPassword) {
+      setAuthError('Password and confirm password do not match.');
+      return;
+    }
+
+    const existingUsers = getRegisteredUsers();
+    const emailExists = existingUsers.some((u) => u.email === email);
+    const phoneExists = existingUsers.some((u) => u.phone === phone);
+
+    if (emailExists && phoneExists) {
+      setAuthError('This email ID and mobile number are already registered. Please login instead.');
+      return;
+    }
+    if (emailExists) {
+      setAuthError('An account with this email ID is already registered. Please login instead.');
+      return;
+    }
+    if (phoneExists) {
+      setAuthError('An account with this mobile number is already registered. Please login instead.');
+      return;
+    }
+
+    const updatedUsers = [...existingUsers, { name, phone, email, password }];
+    saveRegisteredUsers(updatedUsers);
+
+    // Redirect to login page after successful registration
+    openAuthPage('login', 'Account created successfully! Please login with your email and password.');
+  };
+
+  const handleLogin = (event) => {
+    event.preventDefault();
+    setAuthMessage('');
+    setAuthError('');
+
+    const form = new FormData(event.currentTarget);
+    const email = String(form.get('email') || '').trim().toLowerCase();
+    const password = String(form.get('password') || '');
+
+    if (!email || !password) {
+      setAuthError('Enter your email address and password.');
+      return;
+    }
+
+    const registeredUsers = getRegisteredUsers();
+    const matchedUser = registeredUsers.find(
+      (u) => u.email === email && u.password === password
+    );
+
+    if (!matchedUser) {
+      setAuthError('Invalid email or password. Please register first if you do not have an account.');
+      return;
+    }
+
+    const sessionUser = {
+      name: matchedUser.name,
+      phone: matchedUser.phone,
+      email: matchedUser.email
+    };
+
+    saveSession(sessionUser);
+    saveActiveTab('home');
+    setCurrentUser(sessionUser);
+    setAuthMessage(`Welcome back, ${matchedUser.name}!`);
+    setTimeout(() => {
+      setActiveTab('home');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }, 500);
+  };
+
+  const handleLogout = () => {
+    saveSession(null);
+    saveActiveTab(null);
+    setCurrentUser(null);
+    openAuthPage('login', 'You have been logged out successfully.');
+  };
 
   // The current subject database contains the VTU 2022 Scheme only.
   // Keep 2025 selectable, but do not show 2022 subjects under that scheme.
@@ -728,7 +926,15 @@ export default function App() {
   };
 
   const goToTab = (tabName) => {
+    const publicTabs = ['login', 'register'];
+    if (!isAuthenticated && !publicTabs.includes(tabName)) {
+      setActiveTab('register');
+      return;
+    }
     setActiveTab(tabName);
+    if (isAuthenticated && RESTORABLE_TABS.includes(tabName)) {
+      saveActiveTab(tabName);
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -780,6 +986,8 @@ export default function App() {
       topics: analysis.topics,
       questions: analysis.questions
     });
+    setResultSection('analysis');
+    goToTab('results');
   };
 
   const handleResetAnalysis = () => {
@@ -794,60 +1002,528 @@ export default function App() {
 
       {/* ================= NAVBAR ================= */}
       <header className="navbar">
-        <div className="brand" onClick={() => goToTab('home')}>
+        <div
+          className="brand"
+          onClick={() => isAuthenticated && goToTab('home')}
+          style={{ cursor: isAuthenticated ? 'pointer' : 'default' }}
+        >
           <GraduationCap size={32} color="#0f294a" strokeWidth={2.2} />
           <span>VTU PYQ Analyzer</span>
         </div>
 
-        <nav className="nav-links">
-          <button
-            type="button"
-            className={`nav-btn ${activeTab === 'home' ? 'active' : ''}`}
-            onClick={() => goToTab('home')}
-          >
-            Home
-          </button>
-          <button
-            type="button"
-            className={`nav-btn ${activeTab === 'features' ? 'active' : ''}`}
-            onClick={() => goToTab('features')}
-          >
-            Features
-          </button>
-          <button
-            type="button"
-            className={`nav-btn ${activeTab === 'how-it-works' ? 'active' : ''}`}
-            onClick={() => goToTab('how-it-works')}
-          >
-            How It Works
-          </button>
-          <button
-            type="button"
-            className={`nav-btn ${activeTab === 'about' ? 'active' : ''}`}
-            onClick={() => goToTab('about')}
-          >
-            About
-          </button>
-        </nav>
-
-        {activeTab === 'home' ? (
-          <button
-            type="button"
-            className="btn-primary"
-            onClick={() => goToTab('analyze')}
-          >
-            Start Analyzing <ArrowRight size={18} />
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="btn-navy"
-            onClick={() => goToTab('home')}
-          >
-            <Home size={16} /> Back to Home
-          </button>
+        {isAuthenticated && (
+          <nav className="nav-links">
+            <button
+              type="button"
+              className={`nav-btn ${activeTab === 'home' ? 'active' : ''}`}
+              onClick={() => goToTab('home')}
+            >
+              Home
+            </button>
+            <button
+              type="button"
+              className={`nav-btn ${activeTab === 'features' ? 'active' : ''}`}
+              onClick={() => goToTab('features')}
+            >
+              Features
+            </button>
+            <button
+              type="button"
+              className={`nav-btn ${activeTab === 'how-it-works' ? 'active' : ''}`}
+              onClick={() => goToTab('how-it-works')}
+            >
+              How It Works
+            </button>
+            <button
+              type="button"
+              className={`nav-btn ${activeTab === 'about' ? 'active' : ''}`}
+              onClick={() => goToTab('about')}
+            >
+              About
+            </button>
+          </nav>
         )}
+
+        <div
+          className="nav-auth-actions"
+          style={{ display: 'flex', alignItems: 'center', gap: '16px' }}
+        >
+          {isAuthenticated && activeTab === 'home' && (
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => goToTab('analyze')}
+            >
+              Start Analyzing <ArrowRight size={18} />
+            </button>
+          )}
+
+          {isAuthenticated && activeTab !== 'profile' ? (
+            <button
+              type="button"
+              className="btn-navy"
+              onClick={() => goToTab('profile')}
+            >
+              <User size={16} /> My Account
+            </button>
+          ) : isAuthenticated && activeTab === 'profile' ? (
+            <button
+              type="button"
+              className="btn-navy"
+              onClick={() => goToTab('home')}
+            >
+              <Home size={16} /> Back to Home
+            </button>
+          ) : null}
+        </div>
       </header>
+
+
+      {/* ================= LOGIN & REGISTRATION PAGES ================= */}
+      {(activeTab === 'login' || activeTab === 'register') && (
+        <>
+          <style>{`
+            .auth-page {
+              width: min(1120px, calc(100% - 40px));
+              margin: 42px auto 90px;
+              display: grid;
+              grid-template-columns: minmax(0, 1fr) minmax(360px, 470px);
+              min-height: 610px;
+              background: #ffffff;
+              border: 1px solid #dbeafe;
+              border-radius: 26px;
+              overflow: hidden;
+              box-shadow: 0 24px 70px rgba(37, 99, 235, 0.12);
+              position: relative;
+              z-index: 1;
+            }
+            .auth-visual {
+              padding: 58px 54px;
+              color: #ffffff;
+              background: linear-gradient(145deg, #0f3474 0%, #1761c9 55%, #3987f5 100%);
+              display: flex;
+              flex-direction: column;
+              justify-content: space-between;
+              position: relative;
+              overflow: hidden;
+            }
+            .auth-visual::before, .auth-visual::after {
+              content: "";
+              position: absolute;
+              border: 1px solid rgba(255,255,255,.18);
+              border-radius: 50%;
+              pointer-events: none;
+            }
+            .auth-visual::before {
+              width: 360px; height: 360px; right: -150px; top: -125px;
+            }
+            .auth-visual::after {
+              width: 260px; height: 260px; right: -95px; top: -75px;
+            }
+            .auth-brand-mark {
+              width: 58px; height: 58px; border-radius: 18px;
+              display: grid; place-items: center;
+              background: rgba(255,255,255,.16);
+              border: 1px solid rgba(255,255,255,.25);
+              margin-bottom: 26px;
+            }
+            .auth-visual h2 {
+              font-size: clamp(2rem, 4vw, 2.8rem);
+              line-height: 1.15; letter-spacing: -.8px;
+              margin: 0 0 18px; color: #ffffff;
+            }
+            .auth-visual p {
+              color: rgba(255,255,255,.82);
+              line-height: 1.75; font-size: 1rem; max-width: 440px;
+            }
+            .auth-benefits {
+              display: grid; gap: 15px; margin-top: 34px;
+            }
+            .auth-benefit {
+              display: flex; align-items: center; gap: 12px;
+              color: #ffffff; font-size: .94rem;
+            }
+            .auth-benefit-icon {
+              width: 30px; height: 30px; flex: 0 0 30px;
+              display: grid; place-items: center;
+              border-radius: 50%; background: rgba(255,255,255,.16);
+            }
+            .auth-visual-foot {
+              color: rgba(255,255,255,.72);
+              font-size: .82rem; margin-top: 44px;
+            }
+            .auth-form-panel {
+              padding: 48px 44px;
+              display: flex; flex-direction: column; justify-content: center;
+            }
+            .auth-kicker {
+              color: #2563eb; font-weight: 700; font-size: .78rem;
+              letter-spacing: 1.5px; text-transform: uppercase; margin-bottom: 10px;
+            }
+            .auth-form-panel h1 {
+              color: #102b4e; font-size: 2rem; line-height: 1.2;
+              margin: 0 0 9px; letter-spacing: -.5px;
+            }
+            .auth-description {
+              color: #64748b; line-height: 1.6; margin: 0 0 26px;
+              font-size: .93rem;
+            }
+            .auth-fields { display: grid; gap: 15px; }
+            .auth-field label {
+              display: block; color: #233d5c; font-size: .84rem;
+              font-weight: 650; margin-bottom: 7px;
+            }
+            .auth-input-wrap { position: relative; }
+            .auth-input-icon {
+              position: absolute; left: 14px; top: 50%;
+              transform: translateY(-50%); color: #7b91ad;
+              pointer-events: none;
+            }
+            .auth-input {
+              width: 100%; height: 49px; box-sizing: border-box;
+              border: 1px solid #d7e2f0; border-radius: 12px;
+              padding: 0 44px 0 43px; color: #102b4e;
+              background: #f9fbff; outline: none; font-size: .92rem;
+              transition: border-color .2s, box-shadow .2s, background .2s;
+            }
+            .auth-input:focus {
+              border-color: #4385ef; background: #ffffff;
+              box-shadow: 0 0 0 3px rgba(37,99,235,.11);
+            }
+            .auth-input::placeholder { color: #9aa9bd; }
+            .auth-eye {
+              position: absolute; right: 11px; top: 50%;
+              transform: translateY(-50%); border: 0; background: transparent;
+              color: #7186a1; cursor: pointer; padding: 5px;
+              display: grid; place-items: center;
+            }
+            .auth-submit {
+              width: 100%; height: 51px; border: 0; border-radius: 13px;
+              margin-top: 7px; display: flex; align-items: center;
+              justify-content: center; gap: 10px; cursor: pointer;
+              color: #ffffff; font-size: .98rem; font-weight: 700;
+              background: linear-gradient(100deg, #2563eb, #1553c7);
+              box-shadow: 0 10px 22px rgba(37,99,235,.22);
+              transition: transform .2s, box-shadow .2s;
+            }
+            .auth-submit:hover {
+              transform: translateY(-1px);
+              box-shadow: 0 13px 26px rgba(37,99,235,.28);
+            }
+            .auth-switch {
+              text-align: center; color: #64748b; font-size: .88rem;
+              margin: 22px 0 0;
+            }
+            .auth-link {
+              border: 0; background: transparent; color: #1d63dc;
+              font-weight: 700; cursor: pointer; padding: 0 0 0 3px;
+            }
+            .auth-message {
+              padding: 11px 13px; border-radius: 10px; font-size: .82rem;
+              line-height: 1.5; margin: 0 0 15px;
+            }
+            .auth-message.success {
+              color: #14532d; background: #f0fdf4; border: 1px solid #bbf7d0;
+            }
+            .auth-message.error {
+              color: #991b1b; background: #fef2f2; border: 1px solid #fecaca;
+            }
+            .auth-security-note {
+              display: flex; align-items: flex-start; gap: 8px;
+              color: #8191a6; font-size: .75rem; line-height: 1.5;
+              margin-top: 19px;
+            }
+            @media (max-width: 820px) {
+              .auth-page { grid-template-columns: 1fr; width: min(560px, calc(100% - 28px)); margin-top: 25px; }
+              .auth-visual { padding: 34px 30px; }
+              .auth-visual-foot { margin-top: 25px; }
+              .auth-form-panel { padding: 36px 30px; }
+            }
+            @media (max-width: 480px) {
+              .auth-page { border-radius: 18px; }
+              .auth-visual { padding: 28px 23px; }
+              .auth-form-panel { padding: 30px 22px; }
+              .auth-form-panel h1 { font-size: 1.7rem; }
+            }
+            @media (max-width: 760px) {
+              .nav-auth-actions { gap: 10px !important; }
+              .nav-auth-actions .btn-primary, .nav-auth-actions .btn-navy {
+                padding-left: 12px; padding-right: 12px; font-size: .82rem;
+              }
+            }
+          `}</style>
+
+          <main className="auth-page">
+            <section className="auth-visual">
+              <div>
+                <div className="auth-brand-mark">
+                  <GraduationCap size={34} color="#ffffff" />
+                </div>
+                <div style={{ color: '#bfdbfe', fontWeight: 700, letterSpacing: '1.8px', fontSize: '.78rem', marginBottom: '15px' }}>
+                  VTU PYQ ANALYZER
+                </div>
+                <h2>Study smarter.<br />Prepare with confidence.</h2>
+                <p>
+                  Find important topics, explore previous-year question trends,
+                  and make your VTU exam preparation more focused.
+                </p>
+
+                <div className="auth-benefits">
+                  <div className="auth-benefit">
+                    <span className="auth-benefit-icon"><BarChart2 size={16} /></span>
+                    Topic-wise trend analysis
+                  </div>
+                  <div className="auth-benefit">
+                    <span className="auth-benefit-icon"><Sparkles size={16} /></span>
+                    Extra practice questions
+                  </div>
+                  <div className="auth-benefit">
+                    <span className="auth-benefit-icon"><BookOpen size={16} /></span>
+                    Department and semester-wise subjects
+                  </div>
+                </div>
+              </div>
+              <div className="auth-visual-foot">
+                Your focused companion for VTU exam preparation.
+              </div>
+            </section>
+
+            <section className="auth-form-panel">
+              {activeTab === 'register' ? (
+                <>
+                  <div className="auth-kicker">Create your account</div>
+                  <h1>Join VTU PYQ Analyzer</h1>
+                  <p className="auth-description">
+                    Create an account to get started with smarter exam preparation.
+                  </p>
+
+                  {authError && <div className="auth-message error" role="alert">{authError}</div>}
+                  {authMessage && <div className="auth-message success" role="status">{authMessage}</div>}
+
+                  <form key="register-form" className="auth-fields" onSubmit={handleRegister}>
+                    <div className="auth-field">
+                      <label htmlFor="register-name">Full Name</label>
+                      <div className="auth-input-wrap">
+                        <User className="auth-input-icon" size={18} />
+                        <input id="register-name" className="auth-input" name="fullName" type="text" placeholder="Enter your full name" autoComplete="name" required />
+                      </div>
+                    </div>
+                    <div className="auth-field">
+                      <label htmlFor="register-phone">Phone Number</label>
+                      <div className="auth-input-wrap">
+                        <Phone className="auth-input-icon" size={18} />
+                        <input id="register-phone" className="auth-input" name="phone" type="tel" placeholder="10-digit phone number" autoComplete="tel" inputMode="numeric" pattern="[0-9]{10}" maxLength={10} required />
+                      </div>
+                    </div>
+                    <div className="auth-field">
+                      <label htmlFor="register-email">Email ID</label>
+                      <div className="auth-input-wrap">
+                        <Mail className="auth-input-icon" size={18} />
+                        <input id="register-email" className="auth-input" name="email" type="email" placeholder="you@example.com" autoComplete="email" required />
+                      </div>
+                    </div>
+                    <div className="auth-field">
+                      <label htmlFor="register-password">Password</label>
+                      <div className="auth-input-wrap">
+                        <Lock className="auth-input-icon" size={18} />
+                        <input id="register-password" className="auth-input" name="password" type={showPassword ? 'text' : 'password'} placeholder="At least 8 characters" autoComplete="new-password" minLength={8} required />
+                        <button type="button" className="auth-eye" aria-label={showPassword ? 'Hide password' : 'Show password'} onClick={() => setShowPassword((value) => !value)}>
+                          {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                        </button>
+                      </div>
+                    </div>
+                    <div className="auth-field">
+                      <label htmlFor="register-confirm-password">Confirm Password</label>
+                      <div className="auth-input-wrap">
+                        <Lock className="auth-input-icon" size={18} />
+                        <input id="register-confirm-password" className="auth-input" name="confirmPassword" type={showConfirmPassword ? 'text' : 'password'} placeholder="Re-enter your password" autoComplete="new-password" minLength={8} required />
+                        <button type="button" className="auth-eye" aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'} onClick={() => setShowConfirmPassword((value) => !value)}>
+                          {showConfirmPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                        </button>
+                      </div>
+                    </div>
+                    <button type="submit" className="auth-submit">
+                      <UserPlus size={18} /> Create Account
+                    </button>
+                  </form>
+
+                  <p className="auth-switch">
+                    Already have an account?
+                    <button type="button" className="auth-link" onClick={() => openAuthPage('login')}>Login</button>
+                  </p>
+                </>
+              ) : (
+                <>
+                  <div className="auth-kicker">Welcome back</div>
+                  <h1>Login to your account</h1>
+                  <p className="auth-description">
+                    Sign in to continue your VTU exam preparation.
+                  </p>
+
+                  {authError && <div className="auth-message error" role="alert">{authError}</div>}
+                  {authMessage && <div className="auth-message success" role="status">{authMessage}</div>}
+
+                  <form key="login-form" className="auth-fields" onSubmit={handleLogin}>
+                    <div className="auth-field">
+                      <label htmlFor="login-email">Email ID</label>
+                      <div className="auth-input-wrap">
+                        <Mail className="auth-input-icon" size={18} />
+                        <input id="login-email" className="auth-input" name="email" type="email" placeholder="Enter your registered email" autoComplete="email" required />
+                      </div>
+                    </div>
+                    <div className="auth-field">
+                      <label htmlFor="login-password">Password</label>
+                      <div className="auth-input-wrap">
+                        <Lock className="auth-input-icon" size={18} />
+                        <input id="login-password" className="auth-input" name="password" type={showPassword ? 'text' : 'password'} placeholder="Enter your password" autoComplete="current-password" required />
+                        <button type="button" className="auth-eye" aria-label={showPassword ? 'Hide password' : 'Show password'} onClick={() => setShowPassword((value) => !value)}>
+                          {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                        </button>
+                      </div>
+                    </div>
+                    <button type="submit" className="auth-submit">
+                      <LogIn size={18} /> Login
+                    </button>
+                  </form>
+
+                  <p className="auth-switch">
+                    Don't have an account?
+                    <button type="button" className="auth-link" onClick={() => openAuthPage('register')}>Create Account</button>
+                  </p>
+                </>
+              )}
+
+              <div className="auth-security-note">
+                <ShieldCheck size={17} />
+                <span>Demo mode: accounts are stored locally in your browser. Connect Firebase or a backend database before publishing.</span>
+              </div>
+            </section>
+          </main>
+        </>
+      )}
+
+      {/* ================= PROFILE / MY ACCOUNT VIEW ================= */}
+      {activeTab === 'profile' && isAuthenticated && (
+        <main className="analyze-container">
+          <div
+            style={{
+              width: '72px',
+              height: '72px',
+              borderRadius: '50%',
+              background: 'linear-gradient(135deg, #2563eb, #1553c7)',
+              color: '#ffffff',
+              display: 'grid',
+              placeItems: 'center',
+              margin: '0 auto 14px',
+              boxShadow: '0 12px 24px rgba(37, 99, 235, 0.22)'
+            }}
+          >
+            <User size={34} />
+          </div>
+          <h1 className="analyze-title">
+            My <span>Account</span>
+          </h1>
+          <p className="analyze-subtitle">
+            Manage your VTU PYQ Analyzer profile details and session.
+          </p>
+
+          <section
+            className="report-card"
+            style={{
+              maxWidth: '580px',
+              margin: '0 auto',
+              textAlign: 'left'
+            }}
+          >
+            <div style={{ display: 'grid', gap: '16px' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '14px',
+                  padding: '14px 16px',
+                  borderRadius: '12px',
+                  background: '#f8fbff',
+                  border: '1px solid #dbeafe'
+                }}
+              >
+                <User size={20} color="#1d63dc" />
+                <div>
+                  <div style={{ fontSize: '0.78rem', color: '#64748b', fontWeight: 600 }}>
+                    Full Name
+                  </div>
+                  <div style={{ fontSize: '1rem', color: '#0f294a', fontWeight: 700 }}>
+                    {currentUser?.name || 'Student'}
+                  </div>
+                </div>
+              </div>
+
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '14px',
+                  padding: '14px 16px',
+                  borderRadius: '12px',
+                  background: '#f8fbff',
+                  border: '1px solid #dbeafe'
+                }}
+              >
+                <Mail size={20} color="#1d63dc" />
+                <div>
+                  <div style={{ fontSize: '0.78rem', color: '#64748b', fontWeight: 600 }}>
+                    Email ID
+                  </div>
+                  <div style={{ fontSize: '1rem', color: '#0f294a', fontWeight: 700 }}>
+                    {currentUser?.email || '-'}
+                  </div>
+                </div>
+              </div>
+
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '14px',
+                  padding: '14px 16px',
+                  borderRadius: '12px',
+                  background: '#f8fbff',
+                  border: '1px solid #dbeafe'
+                }}
+              >
+                <Phone size={20} color="#1d63dc" />
+                <div>
+                  <div style={{ fontSize: '0.78rem', color: '#64748b', fontWeight: 600 }}>
+                    Phone Number
+                  </div>
+                  <div style={{ fontSize: '1rem', color: '#0f294a', fontWeight: 700 }}>
+                    {currentUser?.phone || '-'}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="action-row" style={{ marginTop: '24px', justifyContent: 'space-between' }}>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => goToTab('analyze')}
+              >
+                Start Analyzing <ArrowRight size={18} />
+              </button>
+
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={handleLogout}
+                style={{ color: '#b91c1c', borderColor: '#fecaca', background: '#fef2f2' }}
+              >
+                <LogOut size={16} /> Logout
+              </button>
+            </div>
+          </section>
+        </main>
+      )}
 
       {/* ================= HOME VIEW ================= */}
       {activeTab === 'home' && (
@@ -904,7 +1580,7 @@ export default function App() {
                     <div className="check-icon">
                       <Check size={14} strokeWidth={3} />
                     </div>
-                    <span>Repeated Questions</span>
+                    <span>Extra Practice Questions</span>
                   </button>
                   <button
                     type="button"
@@ -1155,86 +1831,217 @@ export default function App() {
               </button>
             )}
           </div>
+        </main>
+      )}
 
-          {reportData && (
-            <>
-              <section className="report-card">
-                <div className="report-header">
-                  <div>
-                    <h3>{reportData.subject} — Topic & Trend Breakdown</h3>
-                    <p
-                      style={{
-                        fontSize: '0.84rem',
-                        color: '#475569',
-                        marginTop: '4px'
-                      }}
-                    >
-                      VTU {reportData.scheme} Scheme • {reportData.department} •{' '}
-                      {reportData.semester} • Source: {reportData.sourceLabel}
-                    </p>
-                  </div>
-                  <span className="report-badge">
-                    High-Priority Syllabus Weightage ({reportData.topics.length}{' '}
-                    Topics)
-                  </span>
+
+      {/* ================= ANALYSIS RESULTS PAGE ================= */}
+      {activeTab === 'results' && reportData && (
+        <main className="analyze-container">
+          <CloudUpload size={40} strokeWidth={2.2} className="cloud-header-icon" />
+          <h1 className="analyze-title">
+            Question Paper <span>Results</span>
+          </h1>
+          <p className="analyze-subtitle">
+            View the topic analysis and repeated questions for your selected VTU paper.
+          </p>
+
+          <section className="report-card" style={{ marginBottom: '22px' }}>
+            <div className="report-header">
+              <div>
+                <h3>{reportData.subject}</h3>
+                <p style={{ fontSize: '0.84rem', color: '#475569', marginTop: '4px' }}>
+                  VTU {reportData.scheme} Scheme • {reportData.department} •{' '}
+                  {reportData.semester} • Source: {reportData.sourceLabel}
+                </p>
+              </div>
+            </div>
+
+            <div className="action-row" style={{ justifyContent: 'flex-start', marginTop: '18px' }}>
+              <button
+                type="button"
+                className={resultSection === 'analysis' ? 'btn-primary' : 'btn-secondary'}
+                onClick={() => setResultSection('analysis')}
+              >
+                <BarChart2 size={18} /> Analysis
+              </button>
+              <button
+                type="button"
+                className={resultSection === 'repeated' ? 'btn-primary' : 'btn-secondary'}
+                onClick={() => setResultSection('repeated')}
+              >
+                <Sparkles size={17} /> Extra Practice Questions
+              </button>
+            </div>
+          </section>
+
+          {resultSection === 'analysis' && (
+            <section className="report-card">
+              <div className="report-header">
+                <div>
+                  <h3>{reportData.subject} — Topic & Trend Breakdown</h3>
+                  <p style={{ fontSize: '0.84rem', color: '#475569', marginTop: '4px' }}>
+                    High-priority syllabus topics based on the available exam-frequency data.
+                  </p>
                 </div>
+                <span className="report-badge">
+                  High-Priority Syllabus Weightage ({reportData.topics.length} Topics)
+                </span>
+              </div>
 
-                {reportData.topics.map((item) => (
-                  <div key={item.topic} className="topic-row">
-                    <div className="topic-meta">
-                      <span>{item.topic}</span>
-                      <span>
-                        {item.weight}% weightage ({item.repeated})
-                      </span>
-                    </div>
-                    <div className="progress-track">
-                      <div
-                        className="progress-fill"
-                        style={{ width: `${item.weight}%` }}
-                      ></div>
-                    </div>
-                  </div>
-                ))}
-              </section>
-
-              {/* Extra Practice Questions Section */}
-              <section className="practice-card">
-                <div className="practice-header">
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '8px'
-                    }}
-                  >
-                    <HelpCircle size={20} color="#1d63dc" />
-                    <h3>Extra Practice Questions (Likely to Appear)</h3>
-                  </div>
-                  <span className="report-badge">
-                    Based on Past VTU Exam Frequency
-                  </span>
-                </div>
-
-                <div className="practice-list">
-                  {reportData.questions.map((qItem, idx) => (
-                    <div key={idx} className="practice-item">
-                      <div>
-                        <div className="practice-q">
-                          Q{idx + 1}. {qItem.question}
-                        </div>
-                        <div className="practice-sub">
-                          {qItem.module} • Seen in: {qItem.years}
-                        </div>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))',
+                  gap: '28px',
+                  alignItems: 'center',
+                  marginTop: '18px'
+                }}
+              >
+                <div>
+                  {reportData.topics.map((item) => (
+                    <div key={item.topic} className="topic-row">
+                      <div className="topic-meta">
+                        <span>{item.topic}</span>
+                        <span>{item.weight}% weightage ({item.repeated})</span>
                       </div>
-                      <span className="freq-pill">
-                        Asked {qItem.askedCount} times
-                      </span>
+                      <div className="progress-track">
+                        <div className="progress-fill" style={{ width: `${item.weight}%` }}></div>
+                      </div>
                     </div>
                   ))}
                 </div>
-              </section>
-            </>
+
+                <div
+                  style={{
+                    background: '#f8fbff',
+                    border: '1px solid #dbeafe',
+                    borderRadius: '14px',
+                    padding: '16px 12px 12px',
+                    minWidth: 0
+                  }}
+                >
+                  <h4 style={{ margin: '0 0 8px', color: '#12345a', fontSize: '0.98rem' }}>
+                    Topic Weightage Graph
+                  </h4>
+                  <p style={{ margin: '0 0 8px', color: '#64748b', fontSize: '0.76rem' }}>
+                    Exam frequency weightage (%)
+                  </p>
+                  <svg
+                    viewBox="0 0 360 230"
+                    role="img"
+                    aria-label="Bar graph showing the weightage of each analyzed topic"
+                    style={{ display: 'block', width: '100%', height: 'auto', overflow: 'visible' }}
+                  >
+                    {[0, 25, 50, 75, 100].map((tick) => {
+                      const y = 190 - (tick / 100) * 160;
+                      return (
+                        <g key={tick}>
+                          <line x1="38" y1={y} x2="348" y2={y} stroke="#dbe5f1" strokeDasharray="4 4" />
+                          <text x="30" y={y + 4} textAnchor="end" fontSize="10" fill="#64748b">{tick}</text>
+                        </g>
+                      );
+                    })}
+                    {reportData.topics.map((item, index) => {
+                      const barWidth = Math.min(30, 230 / Math.max(reportData.topics.length, 1));
+                      const gap = 310 / Math.max(reportData.topics.length, 1);
+                      const x = 44 + index * gap + (gap - barWidth) / 2;
+                      const barHeight = Math.max(0, (Number(item.weight) / 100) * 160);
+                      const y = 190 - barHeight;
+                      return (
+                        <g key={item.topic}>
+                          <rect
+                            x={x}
+                            y={y}
+                            width={barWidth}
+                            height={barHeight}
+                            rx="5"
+                            fill="#2563eb"
+                          />
+                          <text
+                            x={x + barWidth / 2}
+                            y={Math.max(18, y - 6)}
+                            textAnchor="middle"
+                            fontSize="10"
+                            fontWeight="600"
+                            fill="#1e3a8a"
+                          >
+                            {item.weight}%
+                          </text>
+                          <text
+                            x={x + barWidth / 2}
+                            y="207"
+                            textAnchor="middle"
+                            fontSize="10"
+                            fill="#475569"
+                          >
+                            T{index + 1}
+                          </text>
+                        </g>
+                      );
+                    })}
+                    <line x1="38" y1="190" x2="348" y2="190" stroke="#94a3b8" />
+                  </svg>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 12px', marginTop: '2px' }}>
+                    {reportData.topics.map((item, index) => (
+                      <span
+                        key={item.topic}
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '0.7rem', color: '#475569' }}
+                        title={item.topic}
+                      >
+                        <span style={{ width: '7px', height: '7px', borderRadius: '2px', background: '#2563eb', flexShrink: 0 }} />
+                        T{index + 1}: {item.topic}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </section>
           )}
+
+          {resultSection === 'repeated' && (
+            <section className="practice-card">
+              <div className="practice-header">
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <HelpCircle size={20} color="#1d63dc" />
+                  <h3>Extra Practice Questions</h3>
+                </div>
+                <span className="report-badge">Based on Past VTU Exam Frequency</span>
+              </div>
+
+              <div className="practice-list">
+                {reportData.questions.map((qItem, idx) => (
+                  <div key={idx} className="practice-item">
+                    <div>
+                      <div className="practice-q">
+                        Q{idx + 1}. {qItem.question}
+                      </div>
+                      <div className="practice-sub">
+                        {qItem.module} • Seen in: {qItem.years}
+                      </div>
+                    </div>
+                    <span className="freq-pill">Asked {qItem.askedCount} times</span>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          <div className="action-row" style={{ marginTop: '22px' }}>
+            <button type="button" className="btn-secondary" onClick={() => goToTab('analyze')}>
+              <RotateCcw size={16} /> Analyze Another Paper
+            </button>
+          </div>
+        </main>
+      )}
+
+      {activeTab === 'results' && !reportData && (
+        <main className="analyze-container">
+          <h1 className="analyze-title">No <span>Results Yet</span></h1>
+          <p className="analyze-subtitle">Analyze a question paper first to view its results.</p>
+          <button type="button" className="btn-primary" onClick={() => goToTab('analyze')}>
+            Go to Analyzer <ArrowRight size={18} />
+          </button>
         </main>
       )}
 
