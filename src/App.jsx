@@ -27,10 +27,7 @@ import {
   EyeOff,
   ShieldCheck,
   LogIn,
-  LogOut,
-  IdCard,
-  KeyRound,
-  ArrowLeft
+  LogOut
 } from 'lucide-react';
 import './index.css';
 
@@ -493,31 +490,10 @@ const SEMESTERS = [
   '8th Semester'
 ];
 
-const USERS_STORAGE_KEY = 'vtu_pyq_registered_users_v2';
-const SESSION_STORAGE_KEY = 'vtu_pyq_current_session_v2';
+const USERS_STORAGE_KEY = 'vtu_pyq_registered_users';
+const SESSION_STORAGE_KEY = 'vtu_pyq_current_session';
 const ACTIVE_TAB_STORAGE_KEY = 'vtu_pyq_active_tab';
 const RESTORABLE_TABS = ['home', 'analyze', 'features', 'how-it-works', 'about', 'profile'];
-
-function hashDemoPassword(email, password) {
-  const input = `${email.trim().toLowerCase()}::${password}::vtu_pyq_salt_2026`;
-  let h1 = 0x811c9dc5;
-  let h2 = 0x01000193;
-  for (let i = 0; i < input.length; i += 1) {
-    const code = input.charCodeAt(i);
-    h1 ^= code;
-    h1 = Math.imul(h1, 0x01000193);
-    h2 = Math.imul(h2 ^ code, 0x85ebca6b);
-  }
-  return `vtu_hash_${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
-}
-
-function isValidEmail(email) {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email);
-}
-
-function isStrongEnoughPassword(password) {
-  return password.length >= 8 && /[A-Za-z]/.test(password) && /\d/.test(password);
-}
 
 function getRegisteredUsers() {
   try {
@@ -582,6 +558,7 @@ function saveActiveTab(tabName) {
   }
 }
 
+// Subject-specific deep analysis generator (handles every VTU subject across 1st–8th Sem)
 function buildSubjectAnalysis(department, semester, subject) {
   const lower = subject.toLowerCase();
 
@@ -741,6 +718,7 @@ function buildSubjectAnalysis(department, semester, subject) {
     };
   }
 
+  // General VTU Core Engineering Subject Template (ECE / EEE / Mech / Civil / Physics / Chemistry / Electives)
   const cleanTitle = subject.includes(' - ') ? subject.split(' - ')[1] : subject;
   return {
     topics: [
@@ -781,22 +759,24 @@ function buildSubjectAnalysis(department, semester, subject) {
 }
 
 export default function App() {
+  // Restore persisted session so browser refresh keeps the user logged in on their current page
   const [currentUser, setCurrentUser] = useState(() => getSavedSession());
   const isAuthenticated = Boolean(currentUser);
 
   const [activeTab, setActiveTab] = useState(() => getSavedTab(Boolean(getSavedSession())));
+  const [selectedScheme, setSelectedScheme] = useState('2022');
 
-  // Start unselected ("") so user explicitly selects Department, Scheme, Semester, and Subject
-  const [department, setDepartment] = useState('');
-  const [selectedScheme, setSelectedScheme] = useState('');
-  const [semester, setSemester] = useState('');
-  const [subject, setSubject] = useState('');
-
+  const [department, setDepartment] = useState(DEPARTMENTS[0]);
+  const [semester, setSemester] = useState('1st Semester');
+  const [subject, setSubject] = useState(
+    VTU_CURRICULUM[DEPARTMENTS[0]]['1st Semester'][0]
+  );
   const [selectedFile, setSelectedFile] = useState(null);
   const [isDragging, setIsDragging] = useState(false);
   const [reportData, setReportData] = useState(null);
   const [resultSection, setResultSection] = useState('analysis');
 
+  // Frontend authentication form state.
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [authMessage, setAuthMessage] = useState('');
@@ -817,35 +797,22 @@ export default function App() {
     setAuthError('');
 
     const form = new FormData(event.currentTarget);
-    const name = String(form.get('fullName') || '').trim().replace(/\s+/g, ' ');
-    const usn = String(form.get('usn') || '').trim().toUpperCase();
+    const name = String(form.get('fullName') || '').trim();
     const phone = String(form.get('phone') || '').trim();
     const email = String(form.get('email') || '').trim().toLowerCase();
     const password = String(form.get('password') || '');
     const confirmPassword = String(form.get('confirmPassword') || '');
 
     if (!name || !phone || !email || !password || !confirmPassword) {
-      setAuthError('Please fill in all required fields.');
+      setAuthError('Please complete all required fields.');
       return;
     }
-    if (name.length < 2) {
-      setAuthError('Please enter your full name (at least 2 characters).');
+    if (!/^\d{10}$/.test(phone)) {
+      setAuthError('Enter a valid 10-digit phone number.');
       return;
     }
-    if (usn && !/^[1-9][A-Z]{2}[0-9]{2}[A-Z]{2,3}[0-9]{3}$/.test(usn)) {
-      setAuthError('Enter a valid VTU USN format (for example: 2KL24CS001) or leave USN blank.');
-      return;
-    }
-    if (!/^[6-9]\d{9}$/.test(phone)) {
-      setAuthError('Enter a valid 10-digit Indian mobile number starting with 6–9.');
-      return;
-    }
-    if (!isValidEmail(email)) {
-      setAuthError('Please enter a valid email address.');
-      return;
-    }
-    if (!isStrongEnoughPassword(password)) {
-      setAuthError('Password must be at least 8 characters long and include both letters and numbers.');
+    if (password.length < 8) {
+      setAuthError('Password must contain at least 8 characters.');
       return;
     }
     if (password !== confirmPassword) {
@@ -856,35 +823,25 @@ export default function App() {
     const existingUsers = getRegisteredUsers();
     const emailExists = existingUsers.some((u) => u.email === email);
     const phoneExists = existingUsers.some((u) => u.phone === phone);
-    const usnExists = Boolean(usn) && existingUsers.some((u) => u.usn === usn);
 
-    if (emailExists || phoneExists || usnExists) {
-      const matchedFields = [];
-      if (emailExists) matchedFields.push('email ID');
-      if (phoneExists) matchedFields.push('mobile number');
-      if (usnExists) matchedFields.push('USN');
-      setAuthError(
-        `An account with this ${matchedFields.join(' and ')} is already registered. Please login instead.`
-      );
+    if (emailExists && phoneExists) {
+      setAuthError('This email ID and mobile number are already registered. Please login instead.');
+      return;
+    }
+    if (emailExists) {
+      setAuthError('An account with this email ID is already registered. Please login instead.');
+      return;
+    }
+    if (phoneExists) {
+      setAuthError('An account with this mobile number is already registered. Please login instead.');
       return;
     }
 
-    const newUser = {
-      id: `USR_${Date.now()}`,
-      name,
-      usn: usn || '',
-      phone,
-      email,
-      passwordHash: hashDemoPassword(email, password),
-      createdAt: new Date().toISOString()
-    };
+    const updatedUsers = [...existingUsers, { name, phone, email, password }];
+    saveRegisteredUsers(updatedUsers);
 
-    saveRegisteredUsers([...existingUsers, newUser]);
-
-    openAuthPage(
-      'login',
-      'Account created successfully! Please login with your registered email and password.'
-    );
+    // Redirect to login page after successful registration
+    openAuthPage('login', 'Account created successfully! Please login with your email and password.');
   };
 
   const handleLogin = (event) => {
@@ -897,138 +854,79 @@ export default function App() {
     const password = String(form.get('password') || '');
 
     if (!email || !password) {
-      setAuthError('Please enter both your email address and password.');
-      return;
-    }
-    if (!isValidEmail(email)) {
-      setAuthError('Please enter a valid email address.');
+      setAuthError('Enter your email address and password.');
       return;
     }
 
     const registeredUsers = getRegisteredUsers();
-    const candidateHash = hashDemoPassword(email, password);
     const matchedUser = registeredUsers.find(
-      (u) => u.email === email && u.passwordHash === candidateHash
+      (u) => u.email === email && u.password === password
     );
 
     if (!matchedUser) {
-      setAuthError('Invalid email or password. Please check your credentials or create an account.');
+      setAuthError('Invalid email or password. Please register first if you do not have an account.');
       return;
     }
 
     const sessionUser = {
-      id: matchedUser.id,
       name: matchedUser.name,
-      usn: matchedUser.usn || '',
       phone: matchedUser.phone,
-      email: matchedUser.email,
-      loggedInAt: new Date().toISOString()
+      email: matchedUser.email
     };
 
     saveSession(sessionUser);
     saveActiveTab('home');
     setCurrentUser(sessionUser);
-    setAuthMessage('');
-    setAuthError('');
-    setShowPassword(false);
-    setActiveTab('home');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
-  const handleResetPassword = (event) => {
-    event.preventDefault();
-    setAuthMessage('');
-    setAuthError('');
-
-    const form = new FormData(event.currentTarget);
-    const email = String(form.get('email') || '').trim().toLowerCase();
-    const usn = String(form.get('usn') || '').trim().toUpperCase();
-    const newPassword = String(form.get('newPassword') || '');
-    const confirmPassword = String(form.get('confirmPassword') || '');
-
-    if (!email || !newPassword || !confirmPassword) {
-      setAuthError('Please fill in your registered email and new password fields.');
-      return;
-    }
-    if (!isValidEmail(email)) {
-      setAuthError('Please enter a valid registered email address.');
-      return;
-    }
-    if (usn && !/^[1-9][A-Z]{2}[0-9]{2}[A-Z]{2,3}[0-9]{3}$/.test(usn)) {
-      setAuthError('Enter a valid VTU USN format (for example: 2KL24CS001) or leave USN blank.');
-      return;
-    }
-    if (!isStrongEnoughPassword(newPassword)) {
-      setAuthError('New password must be at least 8 characters long and include both letters and numbers.');
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      setAuthError('New password and confirm password do not match.');
-      return;
-    }
-
-    const registeredUsers = getRegisteredUsers();
-    const userIndex = registeredUsers.findIndex((u) => u.email === email);
-
-    if (userIndex === -1) {
-      setAuthError('No account found with this email ID. Please register first.');
-      return;
-    }
-
-    const targetUser = registeredUsers[userIndex];
-    if (usn && targetUser.usn && targetUser.usn !== usn) {
-      setAuthError('The entered VTU USN does not match this registered account.');
-      return;
-    }
-
-    const updatedUsers = [...registeredUsers];
-    updatedUsers[userIndex] = {
-      ...targetUser,
-      passwordHash: hashDemoPassword(email, newPassword),
-      updatedAt: new Date().toISOString()
-    };
-
-    saveRegisteredUsers(updatedUsers);
-
-    openAuthPage(
-      'login',
-      'Password reset successful! Please login with your new password.'
-    );
+    setAuthMessage(`Welcome back, ${matchedUser.name}!`);
+    setTimeout(() => {
+      setActiveTab('home');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }, 500);
   };
 
   const handleLogout = () => {
     saveSession(null);
     saveActiveTab(null);
     setCurrentUser(null);
-    openAuthPage('login', 'You have been logged out safely.');
+    openAuthPage('login', 'You have been logged out successfully.');
   };
 
+  // The current subject database contains the VTU 2022 Scheme only.
+  // Keep 2025 selectable, but do not show 2022 subjects under that scheme.
   const availableSubjects =
-    selectedScheme === '2022' && department && semester
+    selectedScheme === '2022'
       ? VTU_CURRICULUM[department]?.[semester] || []
       : [];
 
-  const handleDepartmentChange = (newDept) => {
-    setDepartment(newDept);
-    setSubject('');
+  const handleSchemeChange = (newScheme) => {
+    setSelectedScheme(newScheme);
+    setSubject(newScheme === '2022'
+      ? VTU_CURRICULUM[department]?.[semester]?.[0] || ''
+      : '');
+    setSelectedFile(null);
     setReportData(null);
   };
 
-  const handleSchemeChange = (newScheme) => {
-    setSelectedScheme(newScheme);
-    setSubject('');
-    setSelectedFile(null);
+  const handleDepartmentChange = (newDept) => {
+    setDepartment(newDept);
+    const nextList = selectedScheme === '2022'
+      ? VTU_CURRICULUM[newDept]?.[semester] || []
+      : [];
+    setSubject(nextList[0] || '');
     setReportData(null);
   };
 
   const handleSemesterChange = (newSem) => {
     setSemester(newSem);
-    setSubject('');
+    const nextList = selectedScheme === '2022'
+      ? VTU_CURRICULUM[department]?.[newSem] || []
+      : [];
+    setSubject(nextList[0] || '');
     setReportData(null);
   };
 
   const goToTab = (tabName) => {
-    const publicTabs = ['login', 'register', 'forgot-password'];
+    const publicTabs = ['login', 'register'];
     if (!isAuthenticated && !publicTabs.includes(tabName)) {
       setActiveTab('register');
       return;
@@ -1060,9 +958,7 @@ export default function App() {
   };
 
   const handleUseSamplePaper = () => {
-    const codePart = subject
-      ? subject.split(' - ')[0].replace(/[^a-zA-Z0-9]+/g, '_')
-      : 'VTU_2022';
+    const codePart = subject.split(' - ')[0].replace(/[^a-zA-Z0-9]+/g, '_');
     const sampleName = `${codePart}_VTU_PYQ_Archive.pdf`;
     setSelectedFile({
       name: sampleName,
@@ -1071,12 +967,9 @@ export default function App() {
     });
   };
 
-  const canAnalyze = Boolean(
-    department && selectedScheme === '2022' && semester && subject && availableSubjects.length > 0
-  );
-
   const handleAnalyzeSubmit = () => {
-    if (!canAnalyze) return;
+    // Analysis is enabled only when the selected scheme has mapped subjects.
+    if (!subject || availableSubjects.length === 0) return;
 
     const analysis = buildSubjectAnalysis(department, semester, subject);
     const codePart = subject.split(' - ')[0].replace(/[^a-zA-Z0-9]+/g, '_');
@@ -1098,16 +991,165 @@ export default function App() {
   };
 
   const handleResetAnalysis = () => {
-    setDepartment('');
-    setSelectedScheme('');
-    setSemester('');
-    setSubject('');
     setSelectedFile(null);
     setReportData(null);
   };
 
   return (
     <div className="page-wrapper">
+      <style>{`
+        /* Animated academic-tech theme */
+        .page-wrapper {
+          position: relative;
+          isolation: isolate;
+          overflow: hidden;
+          background:
+            radial-gradient(ellipse at 12% 8%, rgba(96,165,250,.22), transparent 34%),
+            radial-gradient(ellipse at 88% 22%, rgba(129,140,248,.19), transparent 32%),
+            linear-gradient(135deg, #f7faff 0%, #edf4ff 48%, #f8faff 100%);
+        }
+        .page-wrapper::before, .page-wrapper::after {
+          content: '';
+          position: absolute;
+          z-index: -1;
+          border-radius: 50%;
+          pointer-events: none;
+          filter: blur(3px);
+        }
+        .page-wrapper::before {
+          width: 440px; height: 440px; top: 110px; left: -230px;
+          background: radial-gradient(circle, rgba(59,130,246,.20), rgba(59,130,246,0) 70%);
+          animation: ambientDrift 10s ease-in-out infinite alternate;
+        }
+        .page-wrapper::after {
+          width: 520px; height: 520px; right: -270px; bottom: 10px;
+          background: radial-gradient(circle, rgba(99,102,241,.17), rgba(99,102,241,0) 70%);
+          animation: ambientDrift 13s ease-in-out infinite alternate-reverse;
+        }
+        @keyframes ambientDrift {
+          from { transform: translate3d(0,-18px,0) scale(.92); }
+          to { transform: translate3d(42px,34px,0) scale(1.12); }
+        }
+
+        /* Home page: entrance, floating dashboard and live chart motion */
+        .hero-container > div:first-child { animation: riseIn .9s cubic-bezier(.2,.7,.2,1) both; }
+        .hero-title { animation: titleReveal 1s ease both; }
+        .hero-subtitle { animation: riseIn .9s .16s both; }
+        .laptop-wrapper {
+          animation: floatLaptop 4.2s ease-in-out infinite, riseIn 1s .12s both;
+          filter: drop-shadow(0 22px 28px rgba(37,99,235,.16));
+        }
+        .laptop-screen { transition: transform .35s ease, box-shadow .35s ease; }
+        .laptop-wrapper:hover .laptop-screen {
+          transform: translateY(-7px) rotateY(-2deg);
+          box-shadow: 0 24px 55px rgba(37,99,235,.22);
+        }
+        .bars-container .bar {
+          transform-origin: bottom;
+          animation: barGrow 1.15s cubic-bezier(.2,.7,.2,1) both, barPulse 2.8s 1.2s ease-in-out infinite;
+        }
+        .bars-container .bar:nth-child(2) { animation-delay: .08s, 1.28s; }
+        .bars-container .bar:nth-child(3) { animation-delay: .16s, 1.36s; }
+        .bars-container .bar:nth-child(4) { animation-delay: .24s, 1.44s; }
+        .bars-container .bar:nth-child(5) { animation-delay: .32s, 1.52s; }
+        .bars-container .bar:nth-child(6) { animation-delay: .4s, 1.6s; }
+        .check-item { transition: transform .25s ease, background .25s ease; }
+        .check-item:hover { transform: translateX(7px); }
+        .stats-bar { animation: riseIn .85s .25s both; backdrop-filter: blur(12px); }
+        .stat-item { transition: transform .25s ease, background .25s ease; border-radius: 14px; }
+        .stat-item:hover { transform: translateY(-5px); background: rgba(255,255,255,.75); }
+
+        /* Login and registration: continuous motion remains visible after page load */
+        .auth-page {
+          animation: authEnter .8s cubic-bezier(.2,.7,.2,1) both !important;
+          background: rgba(255,255,255,.94) !important;
+          backdrop-filter: blur(16px);
+          box-shadow: 0 28px 90px rgba(30,64,175,.18) !important;
+        }
+        .auth-visual {
+          background: linear-gradient(125deg,#0b2550 0%,#1557ad 48%,#4388f4 100%) !important;
+          background-size: 220% 220% !important;
+          animation: authGradient 10s ease-in-out infinite alternate;
+          position: relative;
+        }
+        .auth-visual::before {
+          content: '' !important;
+          position: absolute !important;
+          width: 330px !important; height: 330px !important;
+          top: -130px !important; right: -110px !important;
+          border: 0 !important;
+          border-radius: 50% !important;
+          background: radial-gradient(circle,rgba(147,197,253,.34),rgba(96,165,250,.08) 48%,transparent 72%) !important;
+          animation: glowDrift 7s ease-in-out infinite alternate !important;
+          pointer-events: none;
+        }
+        .auth-visual::after {
+          content: '' !important;
+          position: absolute !important;
+          width: 250px !important; height: 250px !important;
+          right: -90px !important; bottom: -110px !important; top: auto !important;
+          border: 1px solid rgba(255,255,255,.26) !important;
+          border-radius: 50% !important;
+          background: conic-gradient(from 0deg,transparent,rgba(255,255,255,.18),transparent,rgba(255,255,255,.12),transparent) !important;
+          animation: orbitSlow 16s linear infinite !important;
+          pointer-events: none;
+        }
+        .auth-brand-mark {
+          animation: markFloat 3.4s ease-in-out infinite, markGlow 3.4s ease-in-out infinite;
+          box-shadow: 0 12px 32px rgba(255,255,255,.16);
+        }
+        .auth-visual h2 { animation: riseIn .8s .1s both; }
+        .auth-visual p, .auth-benefits { animation: riseIn .85s .22s both; }
+        .auth-benefit { transition: transform .25s ease, color .25s ease; }
+        .auth-benefit:hover { transform: translateX(6px); }
+        .auth-benefit-icon { animation: iconBreathe 3s ease-in-out infinite; }
+        .auth-benefit:nth-child(2) .auth-benefit-icon { animation-delay: .5s; }
+        .auth-benefit:nth-child(3) .auth-benefit-icon { animation-delay: 1s; }
+        .auth-form-panel { animation: formSlide .85s .12s both; }
+        .auth-fields .auth-field { animation: fieldReveal .55s ease both; }
+        .auth-fields .auth-field:nth-child(2) { animation-delay: .07s; }
+        .auth-fields .auth-field:nth-child(3) { animation-delay: .14s; }
+        .auth-fields .auth-field:nth-child(4) { animation-delay: .21s; }
+        .auth-fields .auth-field:nth-child(5) { animation-delay: .28s; }
+        .auth-input { transition: border-color .22s, box-shadow .22s, background .22s, transform .22s !important; }
+        .auth-input:focus { transform: translateY(-2px); }
+        .auth-submit { position: relative; overflow: hidden; transition: transform .25s ease, box-shadow .25s ease; }
+        .auth-submit:hover { transform: translateY(-3px); box-shadow: 0 16px 30px rgba(37,99,235,.32); }
+        .auth-submit::after {
+          content: ''; position: absolute; inset: 0;
+          background: linear-gradient(110deg,transparent 25%,rgba(255,255,255,.3) 48%,transparent 70%);
+          transform: translateX(-120%);
+          animation: buttonShine 4s 1s ease-in-out infinite;
+          pointer-events: none;
+        }
+
+        @keyframes riseIn { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: translateY(0); } }
+        @keyframes titleReveal { from { opacity: 0; transform: translateY(18px); letter-spacing: 1px; } to { opacity: 1; transform: translateY(0); } }
+        @keyframes floatLaptop { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-13px); } }
+        @keyframes barGrow { from { transform: scaleY(.08); opacity: .35; } to { transform: scaleY(1); opacity: 1; } }
+        @keyframes barPulse { 0%,100% { filter: brightness(1); } 50% { filter: brightness(1.22); } }
+        @keyframes authEnter { from { opacity: 0; transform: translateY(28px) scale(.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
+        @keyframes formSlide { from { opacity: 0; transform: translateX(24px); } to { opacity: 1; transform: translateX(0); } }
+        @keyframes fieldReveal { from { opacity: .35; transform: translateY(9px); } to { opacity: 1; transform: translateY(0); } }
+        @keyframes authGradient { from { background-position: 0% 45%; } to { background-position: 100% 55%; } }
+        @keyframes glowDrift { from { transform: translate(-12px,8px) scale(.9); opacity: .65; } to { transform: translate(22px,28px) scale(1.15); opacity: 1; } }
+        @keyframes orbitSlow { to { transform: rotate(360deg); } }
+        @keyframes markFloat { 0%,100% { transform: translateY(0) rotate(0); } 50% { transform: translateY(-7px) rotate(3deg); } }
+        @keyframes markGlow { 0%,100% { box-shadow: 0 8px 22px rgba(255,255,255,.12); } 50% { box-shadow: 0 12px 34px rgba(147,197,253,.42); } }
+        @keyframes iconBreathe { 0%,100% { transform: scale(1); background-color: rgba(255,255,255,.16); } 50% { transform: scale(1.09); background-color: rgba(255,255,255,.27); } }
+        @keyframes buttonShine { 0%,68% { transform: translateX(-120%); } 88%,100% { transform: translateX(120%); } }
+
+        @media (prefers-reduced-motion: reduce) {
+          .hero-container > div:first-child, .hero-title, .hero-subtitle, .laptop-wrapper,
+          .bars-container .bar, .stats-bar, .auth-page, .auth-visual, .auth-brand-mark,
+          .auth-visual h2, .auth-visual p, .auth-benefits, .auth-form-panel,
+          .auth-fields .auth-field, .auth-benefit-icon, .auth-submit::after,
+          .page-wrapper::before, .page-wrapper::after {
+            animation: none !important;
+          }
+          *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
+        }
+      `}</style>
       <div className="dots-top-left"></div>
       <div className="dots-bottom-right"></div>
 
@@ -1189,16 +1231,17 @@ export default function App() {
         </div>
       </header>
 
-      {/* ================= LOGIN, REGISTRATION & FORGOT PASSWORD PAGES ================= */}
-      {(activeTab === 'login' || activeTab === 'register' || activeTab === 'forgot-password') && (
+
+      {/* ================= LOGIN & REGISTRATION PAGES ================= */}
+      {(activeTab === 'login' || activeTab === 'register') && (
         <>
           <style>{`
             .auth-page {
               width: min(1120px, calc(100% - 40px));
-              margin: 36px auto 84px;
+              margin: 42px auto 90px;
               display: grid;
               grid-template-columns: minmax(0, 1fr) minmax(360px, 470px);
-              min-height: 620px;
+              min-height: 610px;
               background: #ffffff;
               border: 1px solid #dbeafe;
               border-radius: 26px;
@@ -1208,7 +1251,7 @@ export default function App() {
               z-index: 1;
             }
             .auth-visual {
-              padding: 54px 50px;
+              padding: 58px 54px;
               color: #ffffff;
               background: linear-gradient(145deg, #0f3474 0%, #1761c9 55%, #3987f5 100%);
               display: flex;
@@ -1235,19 +1278,19 @@ export default function App() {
               display: grid; place-items: center;
               background: rgba(255,255,255,.16);
               border: 1px solid rgba(255,255,255,.25);
-              margin-bottom: 24px;
+              margin-bottom: 26px;
             }
             .auth-visual h2 {
-              font-size: clamp(2rem, 4vw, 2.75rem);
+              font-size: clamp(2rem, 4vw, 2.8rem);
               line-height: 1.15; letter-spacing: -.8px;
-              margin: 0 0 16px; color: #ffffff;
+              margin: 0 0 18px; color: #ffffff;
             }
             .auth-visual p {
-              color: rgba(255,255,255,.84);
-              line-height: 1.75; font-size: 0.98rem; max-width: 440px;
+              color: rgba(255,255,255,.82);
+              line-height: 1.75; font-size: 1rem; max-width: 440px;
             }
             .auth-benefits {
-              display: grid; gap: 14px; margin-top: 30px;
+              display: grid; gap: 15px; margin-top: 34px;
             }
             .auth-benefit {
               display: flex; align-items: center; gap: 12px;
@@ -1259,43 +1302,29 @@ export default function App() {
               border-radius: 50%; background: rgba(255,255,255,.16);
             }
             .auth-visual-foot {
-              color: rgba(255,255,255,.74);
-              font-size: .82rem; margin-top: 38px;
+              color: rgba(255,255,255,.72);
+              font-size: .82rem; margin-top: 44px;
             }
             .auth-form-panel {
-              padding: 42px 42px;
+              padding: 48px 44px;
               display: flex; flex-direction: column; justify-content: center;
             }
             .auth-kicker {
               color: #2563eb; font-weight: 700; font-size: .78rem;
-              letter-spacing: 1.5px; text-transform: uppercase; margin-bottom: 8px;
+              letter-spacing: 1.5px; text-transform: uppercase; margin-bottom: 10px;
             }
             .auth-form-panel h1 {
-              color: #102b4e; font-size: 1.9rem; line-height: 1.2;
-              margin: 0 0 8px; letter-spacing: -.5px;
+              color: #102b4e; font-size: 2rem; line-height: 1.2;
+              margin: 0 0 9px; letter-spacing: -.5px;
             }
             .auth-description {
-              color: #64748b; line-height: 1.55; margin: 0 0 22px;
-              font-size: .92rem;
+              color: #64748b; line-height: 1.6; margin: 0 0 26px;
+              font-size: .93rem;
             }
-            .auth-fields { display: grid; gap: 13px; }
+            .auth-fields { display: grid; gap: 15px; }
             .auth-field label {
-              display: block; color: #233d5c; font-size: .83rem;
-              font-weight: 650; margin-bottom: 6px;
-            }
-            .auth-label-row {
-              display: flex; align-items: center; justify-content: space-between;
-              gap: 8px; margin-bottom: 6px;
-            }
-            .auth-label-row label {
-              margin-bottom: 0;
-            }
-            .auth-inline-link {
-              border: 0; background: transparent; color: #1d63dc;
-              font-size: .8rem; font-weight: 650; cursor: pointer; padding: 0;
-            }
-            .auth-inline-link:hover {
-              text-decoration: underline;
+              display: block; color: #233d5c; font-size: .84rem;
+              font-weight: 650; margin-bottom: 7px;
             }
             .auth-input-wrap { position: relative; }
             .auth-input-icon {
@@ -1304,10 +1333,10 @@ export default function App() {
               pointer-events: none;
             }
             .auth-input {
-              width: 100%; height: 47px; box-sizing: border-box;
+              width: 100%; height: 49px; box-sizing: border-box;
               border: 1px solid #d7e2f0; border-radius: 12px;
               padding: 0 44px 0 43px; color: #102b4e;
-              background: #f9fbff; outline: none; font-size: .91rem;
+              background: #f9fbff; outline: none; font-size: .92rem;
               transition: border-color .2s, box-shadow .2s, background .2s;
             }
             .auth-input:focus {
@@ -1322,10 +1351,10 @@ export default function App() {
               display: grid; place-items: center;
             }
             .auth-submit {
-              width: 100%; height: 50px; border: 0; border-radius: 13px;
-              margin-top: 6px; display: flex; align-items: center;
+              width: 100%; height: 51px; border: 0; border-radius: 13px;
+              margin-top: 7px; display: flex; align-items: center;
               justify-content: center; gap: 10px; cursor: pointer;
-              color: #ffffff; font-size: .96rem; font-weight: 700;
+              color: #ffffff; font-size: .98rem; font-weight: 700;
               background: linear-gradient(100deg, #2563eb, #1553c7);
               box-shadow: 0 10px 22px rgba(37,99,235,.22);
               transition: transform .2s, box-shadow .2s;
@@ -1336,15 +1365,15 @@ export default function App() {
             }
             .auth-switch {
               text-align: center; color: #64748b; font-size: .88rem;
-              margin: 20px 0 0;
+              margin: 22px 0 0;
             }
             .auth-link {
               border: 0; background: transparent; color: #1d63dc;
-              font-weight: 700; cursor: pointer; padding: 0 0 0 4px;
+              font-weight: 700; cursor: pointer; padding: 0 0 0 3px;
             }
             .auth-message {
               padding: 11px 13px; border-radius: 10px; font-size: .82rem;
-              line-height: 1.5; margin: 0 0 14px;
+              line-height: 1.5; margin: 0 0 15px;
             }
             .auth-message.success {
               color: #14532d; background: #f0fdf4; border: 1px solid #bbf7d0;
@@ -1354,20 +1383,20 @@ export default function App() {
             }
             .auth-security-note {
               display: flex; align-items: flex-start; gap: 8px;
-              color: #64748b; font-size: .75rem; line-height: 1.5;
-              margin-top: 18px;
+              color: #8191a6; font-size: .75rem; line-height: 1.5;
+              margin-top: 19px;
             }
             @media (max-width: 820px) {
-              .auth-page { grid-template-columns: 1fr; width: min(560px, calc(100% - 28px)); margin-top: 24px; }
-              .auth-visual { padding: 34px 28px; }
-              .auth-visual-foot { margin-top: 24px; }
-              .auth-form-panel { padding: 34px 28px; }
+              .auth-page { grid-template-columns: 1fr; width: min(560px, calc(100% - 28px)); margin-top: 25px; }
+              .auth-visual { padding: 34px 30px; }
+              .auth-visual-foot { margin-top: 25px; }
+              .auth-form-panel { padding: 36px 30px; }
             }
             @media (max-width: 480px) {
               .auth-page { border-radius: 18px; }
-              .auth-visual { padding: 28px 22px; }
-              .auth-form-panel { padding: 28px 20px; }
-              .auth-form-panel h1 { font-size: 1.65rem; }
+              .auth-visual { padding: 28px 23px; }
+              .auth-form-panel { padding: 30px 22px; }
+              .auth-form-panel h1 { font-size: 1.7rem; }
             }
             @media (max-width: 760px) {
               .nav-auth-actions { gap: 10px !important; }
@@ -1383,7 +1412,7 @@ export default function App() {
                 <div className="auth-brand-mark">
                   <GraduationCap size={34} color="#ffffff" />
                 </div>
-                <div style={{ color: '#bfdbfe', fontWeight: 700, letterSpacing: '1.8px', fontSize: '.78rem', marginBottom: '14px' }}>
+                <div style={{ color: '#bfdbfe', fontWeight: 700, letterSpacing: '1.8px', fontSize: '.78rem', marginBottom: '15px' }}>
                   VTU PYQ ANALYZER
                 </div>
                 <h2>Study smarter.<br />Prepare with confidence.</h2>
@@ -1413,18 +1442,18 @@ export default function App() {
             </section>
 
             <section className="auth-form-panel">
-              {activeTab === 'register' && (
+              {activeTab === 'register' ? (
                 <>
                   <div className="auth-kicker">Create your account</div>
                   <h1>Join VTU PYQ Analyzer</h1>
                   <p className="auth-description">
-                    Register with your student details to access semester-wise VTU paper analysis.
+                    Create an account to get started with smarter exam preparation.
                   </p>
 
                   {authError && <div className="auth-message error" role="alert">{authError}</div>}
                   {authMessage && <div className="auth-message success" role="status">{authMessage}</div>}
 
-                  <form key="register-form" className="auth-fields" onSubmit={handleRegister} noValidate>
+                  <form key="register-form" className="auth-fields" onSubmit={handleRegister}>
                     <div className="auth-field">
                       <label htmlFor="register-name">Full Name</label>
                       <div className="auth-input-wrap">
@@ -1433,17 +1462,10 @@ export default function App() {
                       </div>
                     </div>
                     <div className="auth-field">
-                      <label htmlFor="register-usn">VTU USN (Optional)</label>
-                      <div className="auth-input-wrap">
-                        <IdCard className="auth-input-icon" size={18} />
-                        <input id="register-usn" className="auth-input" name="usn" type="text" placeholder="e.g. 2KL24CS001" maxLength={10} style={{ textTransform: 'uppercase' }} />
-                      </div>
-                    </div>
-                    <div className="auth-field">
                       <label htmlFor="register-phone">Phone Number</label>
                       <div className="auth-input-wrap">
                         <Phone className="auth-input-icon" size={18} />
-                        <input id="register-phone" className="auth-input" name="phone" type="tel" placeholder="10-digit mobile number" autoComplete="tel" inputMode="numeric" maxLength={10} required />
+                        <input id="register-phone" className="auth-input" name="phone" type="tel" placeholder="10-digit phone number" autoComplete="tel" inputMode="numeric" pattern="[0-9]{10}" maxLength={10} required />
                       </div>
                     </div>
                     <div className="auth-field">
@@ -1457,7 +1479,7 @@ export default function App() {
                       <label htmlFor="register-password">Password</label>
                       <div className="auth-input-wrap">
                         <Lock className="auth-input-icon" size={18} />
-                        <input id="register-password" className="auth-input" name="password" type={showPassword ? 'text' : 'password'} placeholder="Min 8 chars (letters & numbers)" autoComplete="new-password" required />
+                        <input id="register-password" className="auth-input" name="password" type={showPassword ? 'text' : 'password'} placeholder="At least 8 characters" autoComplete="new-password" minLength={8} required />
                         <button type="button" className="auth-eye" aria-label={showPassword ? 'Hide password' : 'Show password'} onClick={() => setShowPassword((value) => !value)}>
                           {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
                         </button>
@@ -1467,7 +1489,7 @@ export default function App() {
                       <label htmlFor="register-confirm-password">Confirm Password</label>
                       <div className="auth-input-wrap">
                         <Lock className="auth-input-icon" size={18} />
-                        <input id="register-confirm-password" className="auth-input" name="confirmPassword" type={showConfirmPassword ? 'text' : 'password'} placeholder="Re-enter your password" autoComplete="new-password" required />
+                        <input id="register-confirm-password" className="auth-input" name="confirmPassword" type={showConfirmPassword ? 'text' : 'password'} placeholder="Re-enter your password" autoComplete="new-password" minLength={8} required />
                         <button type="button" className="auth-eye" aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'} onClick={() => setShowConfirmPassword((value) => !value)}>
                           {showConfirmPassword ? <EyeOff size={18} /> : <Eye size={18} />}
                         </button>
@@ -1483,20 +1505,18 @@ export default function App() {
                     <button type="button" className="auth-link" onClick={() => openAuthPage('login')}>Login</button>
                   </p>
                 </>
-              )}
-
-              {activeTab === 'login' && (
+              ) : (
                 <>
                   <div className="auth-kicker">Welcome back</div>
                   <h1>Login to your account</h1>
                   <p className="auth-description">
-                    Sign in with your registered email and password to continue.
+                    Sign in to continue your VTU exam preparation.
                   </p>
 
                   {authError && <div className="auth-message error" role="alert">{authError}</div>}
                   {authMessage && <div className="auth-message success" role="status">{authMessage}</div>}
 
-                  <form key="login-form" className="auth-fields" onSubmit={handleLogin} noValidate>
+                  <form key="login-form" className="auth-fields" onSubmit={handleLogin}>
                     <div className="auth-field">
                       <label htmlFor="login-email">Email ID</label>
                       <div className="auth-input-wrap">
@@ -1505,16 +1525,7 @@ export default function App() {
                       </div>
                     </div>
                     <div className="auth-field">
-                      <div className="auth-label-row">
-                        <label htmlFor="login-password">Password</label>
-                        <button
-                          type="button"
-                          className="auth-inline-link"
-                          onClick={() => openAuthPage('forgot-password')}
-                        >
-                          Forgot Password?
-                        </button>
-                      </div>
+                      <label htmlFor="login-password">Password</label>
                       <div className="auth-input-wrap">
                         <Lock className="auth-input-icon" size={18} />
                         <input id="login-password" className="auth-input" name="password" type={showPassword ? 'text' : 'password'} placeholder="Enter your password" autoComplete="current-password" required />
@@ -1529,74 +1540,15 @@ export default function App() {
                   </form>
 
                   <p className="auth-switch">
-                    Don&apos;t have an account?
+                    Don't have an account?
                     <button type="button" className="auth-link" onClick={() => openAuthPage('register')}>Create Account</button>
                   </p>
                 </>
               )}
 
-              {activeTab === 'forgot-password' && (
-                <>
-                  <div className="auth-kicker">Account recovery</div>
-                  <h1>Reset your password</h1>
-                  <p className="auth-description">
-                    Verify your registered email ID and set a new password for your account.
-                  </p>
-
-                  {authError && <div className="auth-message error" role="alert">{authError}</div>}
-                  {authMessage && <div className="auth-message success" role="status">{authMessage}</div>}
-
-                  <form key="forgot-password-form" className="auth-fields" onSubmit={handleResetPassword} noValidate>
-                    <div className="auth-field">
-                      <label htmlFor="reset-email">Registered Email ID</label>
-                      <div className="auth-input-wrap">
-                        <Mail className="auth-input-icon" size={18} />
-                        <input id="reset-email" className="auth-input" name="email" type="email" placeholder="you@example.com" autoComplete="email" required />
-                      </div>
-                    </div>
-                    <div className="auth-field">
-                      <label htmlFor="reset-usn">VTU USN (If registered)</label>
-                      <div className="auth-input-wrap">
-                        <IdCard className="auth-input-icon" size={18} />
-                        <input id="reset-usn" className="auth-input" name="usn" type="text" placeholder="e.g. 2KL24CS001" maxLength={10} style={{ textTransform: 'uppercase' }} />
-                      </div>
-                    </div>
-                    <div className="auth-field">
-                      <label htmlFor="reset-new-password">New Password</label>
-                      <div className="auth-input-wrap">
-                        <Lock className="auth-input-icon" size={18} />
-                        <input id="reset-new-password" className="auth-input" name="newPassword" type={showPassword ? 'text' : 'password'} placeholder="Min 8 chars (letters & numbers)" autoComplete="new-password" required />
-                        <button type="button" className="auth-eye" aria-label={showPassword ? 'Hide password' : 'Show password'} onClick={() => setShowPassword((value) => !value)}>
-                          {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                        </button>
-                      </div>
-                    </div>
-                    <div className="auth-field">
-                      <label htmlFor="reset-confirm-password">Confirm New Password</label>
-                      <div className="auth-input-wrap">
-                        <Lock className="auth-input-icon" size={18} />
-                        <input id="reset-confirm-password" className="auth-input" name="confirmPassword" type={showConfirmPassword ? 'text' : 'password'} placeholder="Re-enter your new password" autoComplete="new-password" required />
-                        <button type="button" className="auth-eye" aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'} onClick={() => setShowConfirmPassword((value) => !value)}>
-                          {showConfirmPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                        </button>
-                      </div>
-                    </div>
-                    <button type="submit" className="auth-submit">
-                      <KeyRound size={18} /> Update Password
-                    </button>
-                  </form>
-
-                  <p className="auth-switch">
-                    <button type="button" className="auth-link" onClick={() => openAuthPage('login')} style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
-                      <ArrowLeft size={15} /> Back to Login
-                    </button>
-                  </p>
-                </>
-              )}
-
               <div className="auth-security-note">
-                <ShieldCheck size={17} style={{ flexShrink: 0, marginTop: '1px' }} />
-                <span>Client demo mode: credentials are validated and hashed locally in browser storage; connect your backend API and MySQL database for production.</span>
+                <ShieldCheck size={17} />
+                <span>Demo mode: accounts are stored locally in your browser. Connect Firebase or a backend database before publishing.</span>
               </div>
             </section>
           </main>
@@ -1658,30 +1610,6 @@ export default function App() {
                   </div>
                 </div>
               </div>
-
-              {currentUser?.usn && (
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '14px',
-                    padding: '14px 16px',
-                    borderRadius: '12px',
-                    background: '#f8fbff',
-                    border: '1px solid #dbeafe'
-                  }}
-                >
-                  <IdCard size={20} color="#1d63dc" />
-                  <div>
-                    <div style={{ fontSize: '0.78rem', color: '#64748b', fontWeight: 600 }}>
-                      VTU USN
-                    </div>
-                    <div style={{ fontSize: '1rem', color: '#0f294a', fontWeight: 700 }}>
-                      {currentUser.usn}
-                    </div>
-                  </div>
-                </div>
-              )}
 
               <div
                 style={{
@@ -1893,6 +1821,7 @@ export default function App() {
             subject to analyze trends or upload a PDF paper.
           </p>
 
+          {/* Row 1: Department + Scheme + Semester + Filtered Subject */}
           <div
             className="form-grid-top"
             style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(235px, 1fr))' }}
@@ -1909,7 +1838,6 @@ export default function App() {
                 value={department}
                 onChange={(e) => handleDepartmentChange(e.target.value)}
               >
-                <option value="">Select Department</option>
                 {DEPARTMENTS.map((dept) => (
                   <option key={dept} value={dept}>
                     {dept}
@@ -1918,6 +1846,7 @@ export default function App() {
               </select>
             </div>
 
+            {/* Scheme Selection */}
             <div className="form-card">
               <div className="card-header">
                 <div className="card-header-left">
@@ -1930,7 +1859,6 @@ export default function App() {
                 value={selectedScheme}
                 onChange={(e) => handleSchemeChange(e.target.value)}
               >
-                <option value="">Select Scheme</option>
                 <option value="2022">2022 Scheme</option>
                 <option value="2025">2025 Scheme</option>
               </select>
@@ -1948,7 +1876,6 @@ export default function App() {
                 value={semester}
                 onChange={(e) => handleSemesterChange(e.target.value)}
               >
-                <option value="">Select Semester</option>
                 {SEMESTERS.map((sem) => (
                   <option key={sem} value={sem}>
                     {sem}
@@ -1963,9 +1890,7 @@ export default function App() {
                   <BookOpen size={20} className="card-icon" />
                   <span>Select Subject</span>
                 </div>
-                {semester && (
-                  <span className="sem-tag">{semester.replace(' Semester', '')}</span>
-                )}
+                <span className="sem-tag">{semester.replace(' Semester', '')}</span>
               </div>
               <select
                 className="custom-select"
@@ -1973,19 +1898,14 @@ export default function App() {
                 disabled={availableSubjects.length === 0}
                 onChange={(e) => setSubject(e.target.value)}
               >
-                {!department || !selectedScheme || !semester ? (
-                  <option value="">Select Department, Scheme & Semester first</option>
-                ) : selectedScheme !== '2022' ? (
+                {availableSubjects.length === 0 ? (
                   <option value="">No subjects available for this scheme yet</option>
                 ) : (
-                  <>
-                    <option value="">Select Subject</option>
-                    {availableSubjects.map((subj) => (
-                      <option key={subj} value={subj}>
-                        {subj}
-                      </option>
-                    ))}
-                  </>
+                  availableSubjects.map((subj) => (
+                    <option key={subj} value={subj}>
+                      {subj}
+                    </option>
+                  ))
                 )}
               </select>
             </div>
@@ -2002,6 +1922,7 @@ export default function App() {
             </div>
           )}
 
+          {/* Row 2: Upload PDF */}
           <div className="form-grid-upload">
             <div className="form-card">
               <div className="card-header">
@@ -2040,7 +1961,7 @@ export default function App() {
               type="button"
               className="btn-primary"
               onClick={handleAnalyzeSubmit}
-              disabled={!canAnalyze}
+              disabled={!subject || availableSubjects.length === 0}
             >
               <BarChart2 size={18} /> Analyze Paper <ArrowRight size={18} />
             </button>
@@ -2053,7 +1974,7 @@ export default function App() {
               <Sparkles size={16} /> Use Sample VTU PDF
             </button>
 
-            {(department || selectedScheme || semester || subject || selectedFile || reportData) && (
+            {(selectedFile || reportData) && (
               <button
                 type="button"
                 className="btn-secondary"
@@ -2065,6 +1986,7 @@ export default function App() {
           </div>
         </main>
       )}
+
 
       {/* ================= ANALYSIS RESULTS PAGE ================= */}
       {activeTab === 'results' && reportData && (
