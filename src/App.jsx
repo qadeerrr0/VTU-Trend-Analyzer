@@ -38,6 +38,7 @@ import {
   Filter
 } from 'lucide-react';
 import './index.css';
+import './animations.css';
 
 const API_BASE_URL = '';
 
@@ -1540,6 +1541,112 @@ export default function App() {
           }
         }
 
+        /* ===== VTU PYQ ANALYZER: VISIBLE PREMIUM ANIMATIONS ===== */
+        @keyframes vtuAmbientDrift {
+          0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+          50% { transform: translate3d(-24px, 22px, 0) scale(1.08); }
+        }
+        @keyframes vtuRingFloat {
+          0%, 100% { transform: translate(0, 0) scale(1); opacity: .55; }
+          50% { transform: translate(-28px, 24px) scale(1.08); opacity: .95; }
+        }
+        @keyframes vtuGlowPulse {
+          0%, 100% { box-shadow: 0 0 0 0 rgba(96,165,250,.12), 0 18px 55px rgba(37,99,235,.13); }
+          50% { box-shadow: 0 0 0 13px rgba(96,165,250,.06), 0 24px 70px rgba(37,99,235,.2); }
+        }
+        @keyframes vtuFieldReveal {
+          from { opacity: 0; transform: translateX(18px); }
+          to { opacity: 1; transform: translateX(0); }
+        }
+        @keyframes vtuBarDance {
+          0%, 100% { transform: scaleY(.82); filter: brightness(.95); }
+          50% { transform: scaleY(1); filter: brightness(1.16); }
+        }
+        @keyframes vtuShine {
+          0% { transform: translateX(-160%) skewX(-18deg); }
+          55%, 100% { transform: translateX(220%) skewX(-18deg); }
+        }
+        @keyframes vtuDotDrift {
+          0%, 100% { background-position: 0 0; }
+          50% { background-position: 18px 22px; }
+        }
+        .page-wrapper { position: relative; isolation: isolate; overflow: hidden; }
+        .page-wrapper::before {
+          content: ""; position: fixed; z-index: -1; pointer-events: none;
+          width: 520px; height: 520px; border-radius: 50%; top: 90px; right: -210px;
+          background: radial-gradient(circle, rgba(96,165,250,.18), rgba(147,197,253,.07) 48%, transparent 72%);
+          filter: blur(8px); animation: vtuAmbientDrift 11s ease-in-out infinite;
+        }
+        .page-wrapper::after {
+          content: ""; position: fixed; z-index: -1; pointer-events: none;
+          width: 440px; height: 440px; border-radius: 50%; bottom: -210px; left: -170px;
+          background: radial-gradient(circle, rgba(129,140,248,.13), rgba(191,219,254,.05) 52%, transparent 72%);
+          filter: blur(10px); animation: vtuAmbientDrift 14s ease-in-out infinite reverse;
+        }
+        .auth-page {
+          animation: fadeUpGlide .8s cubic-bezier(.16,1,.3,1) both, vtuGlowPulse 6s ease-in-out 1s infinite;
+          transform-origin: center top;
+        }
+        .auth-visual { background-size: 180% 180%; animation: vtuGradientFlow 12s ease infinite; }
+        @keyframes vtuGradientFlow {
+          0%, 100% { background-position: 0% 50%; }
+          50% { background-position: 100% 50%; }
+        }
+        .auth-visual::before { animation: vtuRingFloat 9s ease-in-out infinite; }
+        .auth-visual::after { animation: vtuRingFloat 7s ease-in-out -2s infinite reverse; }
+        .auth-brand-mark { animation: gentleFloat 3s ease-in-out infinite, vtuGlowPulse 5s ease-in-out infinite; }
+        .auth-form-panel > * { animation: vtuFieldReveal .65s cubic-bezier(.16,1,.3,1) both; }
+        .auth-form-panel > *:nth-child(1) { animation-delay: .08s; }
+        .auth-form-panel > *:nth-child(2) { animation-delay: .14s; }
+        .auth-form-panel > *:nth-child(3) { animation-delay: .20s; }
+        .auth-fields .auth-field { animation: vtuFieldReveal .55s cubic-bezier(.16,1,.3,1) both; }
+        .auth-fields .auth-field:nth-child(1) { animation-delay: .12s; }
+        .auth-fields .auth-field:nth-child(2) { animation-delay: .18s; }
+        .auth-fields .auth-field:nth-child(3) { animation-delay: .24s; }
+        .auth-fields .auth-field:nth-child(4) { animation-delay: .30s; }
+        .auth-fields .auth-field:nth-child(5) { animation-delay: .36s; }
+        .auth-fields .auth-field:nth-child(6) { animation-delay: .42s; }
+        .auth-submit { position: relative; overflow: hidden; }
+        .auth-submit::after, .btn-primary::after {
+          content: ""; position: absolute; top: -30%; bottom: -30%; left: 0; width: 38%;
+          background: linear-gradient(90deg, transparent, rgba(255,255,255,.28), transparent);
+          transform: translateX(-160%) skewX(-18deg); pointer-events: none;
+        }
+        .auth-submit:hover::after, .btn-primary:hover::after { animation: vtuShine .9s ease; }
+        .auth-input { transition: transform .25s ease, border-color .2s, box-shadow .2s, background .2s; }
+        .auth-input:focus { transform: translateY(-2px); }
+        .hero-container { position: relative; isolation: isolate; }
+        .hero-container::before {
+          content: ""; position: absolute; z-index: -1; pointer-events: none;
+          width: 460px; height: 460px; right: 3%; top: -90px; border-radius: 50%;
+          background: radial-gradient(circle, rgba(96,165,250,.16), rgba(191,219,254,.06) 55%, transparent 72%);
+          animation: vtuAmbientDrift 9s ease-in-out infinite;
+        }
+        .hero-title { animation: fadeUpGlide .75s cubic-bezier(.16,1,.3,1) both; }
+        .hero-subtitle { animation: fadeUpGlide .8s cubic-bezier(.16,1,.3,1) .12s both; }
+        .cta-wrapper { animation: fadeUpGlide .8s cubic-bezier(.16,1,.3,1) .22s both; }
+        .laptop-wrapper { animation: gentleFloat 4s ease-in-out infinite, softScaleIn .8s cubic-bezier(.16,1,.3,1) .15s both; }
+        .laptop-screen { transition: transform .35s ease, box-shadow .35s ease; }
+        .laptop-wrapper:hover .laptop-screen { transform: translateY(-6px) rotateY(-3deg); box-shadow: 0 28px 65px rgba(29,99,220,.22); }
+        .bars-container .bar {
+          transform-origin: bottom center; animation: vtuBarDance 2.8s ease-in-out infinite;
+        }
+        .bars-container .bar:nth-child(2) { animation-delay: .2s; }
+        .bars-container .bar:nth-child(3) { animation-delay: .4s; }
+        .bars-container .bar:nth-child(4) { animation-delay: .6s; }
+        .bars-container .bar:nth-child(5) { animation-delay: .8s; }
+        .bars-container .bar:nth-child(6) { animation-delay: 1s; }
+        .stats-bar { animation: softScaleIn .75s cubic-bezier(.16,1,.3,1) .25s both; }
+        .stat-item { transition: transform .25s ease, background .25s ease; }
+        .stat-item:hover { transform: translateY(-5px); }
+        @media (prefers-reduced-motion: reduce) {
+          .page-wrapper::before, .page-wrapper::after, .auth-page, .auth-visual,
+          .auth-visual::before, .auth-visual::after, .auth-brand-mark,
+          .auth-form-panel > *, .auth-fields .auth-field, .hero-title,
+          .hero-subtitle, .cta-wrapper, .laptop-wrapper, .bars-container .bar,
+          .stats-bar { animation: none !important; }
+        }
+
         /* ===== PRINT & COMPONENT STYLES ===== */
         .print-full-report {
           display: none;
@@ -1663,6 +1770,17 @@ export default function App() {
         }
       `}</style>
 
+      <div className="vx-bg" aria-hidden="true">
+        <span className="vx-blob b1"></span>
+        <span className="vx-blob b2"></span>
+        <span className="vx-blob b3"></span>
+        {[
+          ['12%', '18%', '0s'], ['78%', '12%', '.6s'], ['32%', '72%', '1.2s'],
+          ['88%', '58%', '1.8s'], ['55%', '35%', '2.4s'], ['6%', '60%', '.9s']
+        ].map(([l, t, d], i) => (
+          <span key={i} className="vx-spark" style={{ left: l, top: t, animationDelay: d }} />
+        ))}
+      </div>
       <div className="dots-top-left"></div>
       <div className="dots-bottom-right"></div>
 
@@ -2609,6 +2727,8 @@ export default function App() {
             >
               <Sparkles size={16} /> Use Sample VTU PDF
             </button>
+
+            {isAnalyzing && <div className="vx-loading-bar" style={{ width: '100%' }} />}
 
             {(department || selectedScheme || semester || subject || selectedFile || reportData) && (
               <button

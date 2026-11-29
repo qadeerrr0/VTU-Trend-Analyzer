@@ -1,0 +1,162 @@
+/* =====================================================
+   VTU PYQ Analyzer - Animation Layer
+   Import AFTER index.css:  import './animations.css';
+   Pure CSS, no extra packages. Respects reduced motion.
+   ===================================================== */
+
+:root {
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-bounce: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+/* ---------- Keyframes ---------- */
+@keyframes vx-fade-up   { from { opacity: 0; transform: translateY(26px); } to { opacity: 1; transform: none; } }
+@keyframes vx-fade-down { from { opacity: 0; transform: translateY(-18px); } to { opacity: 1; transform: none; } }
+@keyframes vx-pop       { 0% { opacity: 0; transform: scale(.88); } 100% { opacity: 1; transform: scale(1); } }
+@keyframes vx-slide-left{ from { opacity: 0; transform: translateX(-28px); } to { opacity: 1; transform: none; } }
+@keyframes vx-float     { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-10px); } }
+@keyframes vx-gradient  { 0%,100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }
+@keyframes vx-shimmer   { 0% { background-position: -200% 0; } 100% { background-position: 200% 0; } }
+@keyframes vx-pulse-ring{ 0% { box-shadow: 0 0 0 0 rgba(37,99,235,.45); } 70% { box-shadow: 0 0 0 16px rgba(37,99,235,0); } 100% { box-shadow: 0 0 0 0 rgba(37,99,235,0); } }
+@keyframes vx-bar-grow  { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes vx-bar-up    { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+@keyframes vx-spin      { to { transform: rotate(360deg); } }
+@keyframes vx-wave      { 0%,100% { transform: translateX(0); } 50% { transform: translateX(-30px); } }
+@keyframes vx-blob      { 0%,100% { border-radius: 42% 58% 60% 40% / 45% 45% 55% 55%; transform: translate(0,0) rotate(0); }
+                          50%    { border-radius: 58% 42% 40% 60% / 55% 60% 40% 45%; transform: translate(-30px,24px) rotate(20deg); } }
+@keyframes vx-twinkle   { 0%,100% { opacity: .25; transform: scale(.8); } 50% { opacity: 1; transform: scale(1.25); } }
+@keyframes vx-check-pop { 0% { transform: scale(0) rotate(-40deg); } 70% { transform: scale(1.25) rotate(8deg); } 100% { transform: scale(1) rotate(0); } }
+@keyframes vx-shake     { 0%,100% { transform: translateX(0); } 20%,60% { transform: translateX(-7px); } 40%,80% { transform: translateX(7px); } }
+@keyframes vx-underline { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes vx-caret     { 50% { border-color: transparent; } }
+
+/* ---------- Scroll / mount reveal (used by <Reveal> + .vx-reveal) ---------- */
+.vx-reveal { opacity: 0; transform: translateY(28px); transition: opacity .8s var(--ease-out-expo), transform .8s var(--ease-out-expo); }
+.vx-reveal.vx-in { opacity: 1; transform: none; }
+
+/* ---------- Page transition ---------- */
+.anim-view-enter { animation: vx-fade-up .65s var(--ease-out-expo) both !important; }
+
+/* ---------- Animated background blobs ---------- */
+.vx-bg { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+.vx-blob { position: absolute; filter: blur(60px); opacity: .55; animation: vx-blob 16s ease-in-out infinite; }
+.vx-blob.b1 { width: 420px; height: 420px; top: -80px; left: -100px; background: radial-gradient(circle, #93c5fd, transparent 70%); }
+.vx-blob.b2 { width: 480px; height: 480px; bottom: -140px; right: -120px; background: radial-gradient(circle, #a5b4fc, transparent 70%); animation-duration: 20s; animation-direction: reverse; }
+.vx-blob.b3 { width: 300px; height: 300px; top: 45%; left: 55%; background: radial-gradient(circle, #bfdbfe, transparent 70%); animation-duration: 24s; }
+.vx-spark { position: absolute; width: 6px; height: 6px; border-radius: 50%; background: #60a5fa; animation: vx-twinkle 3s ease-in-out infinite; }
+
+/* ---------- Navbar ---------- */
+.navbar { animation: vx-fade-down .7s var(--ease-out-expo) both; backdrop-filter: blur(10px); }
+.brand svg { transition: transform .5s var(--ease-bounce); }
+.brand:hover svg { transform: rotate(-12deg) scale(1.15); }
+.nav-btn { position: relative; transition: color .25s ease, transform .25s var(--ease-bounce); }
+.nav-btn:hover { transform: translateY(-2px); }
+.nav-btn::after {
+  content: ""; position: absolute; left: 10%; right: 10%; bottom: -4px; height: 2px; border-radius: 2px;
+  background: linear-gradient(90deg, #2563eb, #60a5fa); transform: scaleX(0); transform-origin: left; transition: transform .35s var(--ease-out-expo);
+}
+.nav-btn:hover::after { transform: scaleX(1); }
+.nav-btn.active::after { transform: scaleX(1); animation: vx-underline .5s var(--ease-out-expo) both; }
+
+/* ---------- Buttons ---------- */
+.btn-primary { background-size: 200% 200%; animation: vx-gradient 5s ease infinite; position: relative; overflow: hidden; }
+.btn-primary svg:last-child { transition: transform .3s var(--ease-bounce); }
+.btn-primary:hover:not(:disabled) svg:last-child { transform: translateX(6px); }
+.btn-primary:disabled { animation: none; }
+.hero-container .btn-primary { animation: vx-gradient 5s ease infinite, vx-pulse-ring 2.4s ease-out infinite; }
+.btn-secondary svg { transition: transform .4s var(--ease-bounce); }
+.btn-secondary:hover svg { transform: rotate(-20deg) scale(1.15); }
+
+/* ---------- Hero ---------- */
+.hero-title span {
+  background: linear-gradient(100deg, #1d63dc, #60a5fa, #6366f1, #1d63dc);
+  background-size: 300% 100%; -webkit-background-clip: text; background-clip: text;
+  -webkit-text-fill-color: transparent; animation: vx-gradient 6s ease infinite;
+}
+.laptop-wrapper { animation: vx-float 5s ease-in-out infinite, vx-pop .9s var(--ease-out-expo) both !important; }
+.bars-container .bar { animation: vx-bar-up 1s var(--ease-out-expo) both, vx-twinkle 0s; transform-origin: bottom; }
+.bars-container .bar:hover { filter: brightness(1.2); }
+.check-item { transition: transform .3s var(--ease-out-expo), background-color .25s ease; }
+.check-item:hover { transform: translateX(8px); }
+.check-icon { animation: vx-check-pop .6s var(--ease-bounce) both; }
+.check-item:nth-child(1) .check-icon { animation-delay: .6s; }
+.check-item:nth-child(2) .check-icon { animation-delay: .8s; }
+.check-item:nth-child(3) .check-icon { animation-delay: 1s; }
+.spark-lines span { animation: vx-twinkle 2.2s ease-in-out infinite; }
+.spark-lines span:nth-child(2) { animation-delay: .4s; }
+.spark-lines span:nth-child(3) { animation-delay: .8s; }
+.cloud-header-icon { animation: vx-float 3.6s ease-in-out infinite; }
+
+/* ---------- Stats bar ---------- */
+.stat-item svg { transition: transform .4s var(--ease-bounce); }
+.stat-item:hover svg { transform: scale(1.25) rotate(-8deg); }
+
+/* ---------- Cards ---------- */
+.form-card, .info-card, .report-card, .practice-card { position: relative; }
+.info-card:hover svg { animation: vx-float 1.2s ease-in-out infinite; }
+.form-card:focus-within { border-color: #60a5fa; box-shadow: 0 14px 34px rgba(37,99,235,.15); transform: translateY(-3px); }
+.custom-select { transition: border-color .2s ease, box-shadow .25s ease, transform .2s ease; }
+.custom-select:focus { transform: scale(1.015); box-shadow: 0 0 0 4px rgba(37,99,235,.12); }
+.upload-zone { transition: transform .3s var(--ease-out-expo), border-color .25s ease, background-color .25s ease; }
+.upload-zone:hover { transform: scale(1.015); }
+.upload-zone svg { animation: vx-float 3s ease-in-out infinite; }
+.upload-zone.drag-active { transform: scale(1.04); border-color: #2563eb; background: #eff6ff; animation: vx-pulse-ring 1.2s ease-out infinite; }
+
+/* ---------- Analyzing state ---------- */
+.btn-primary[disabled]:not(.vx-idle) svg:first-child { animation: vx-spin 1.2s linear infinite; }
+.vx-loading-bar { height: 4px; border-radius: 4px; overflow: hidden; margin-top: 12px;
+  background: linear-gradient(90deg, #dbeafe 25%, #2563eb 50%, #dbeafe 75%); background-size: 200% 100%; animation: vx-shimmer 1.2s linear infinite; }
+
+/* ---------- Results ---------- */
+.progress-track { overflow: hidden; }
+.progress-fill { background-image: linear-gradient(90deg, #2563eb, #60a5fa, #2563eb) !important; background-size: 200% 100%; animation: vx-bar-grow 1s var(--ease-out-expo) both, vx-shimmer 3s linear 1s infinite !important; }
+.topic-row { transition: transform .3s var(--ease-out-expo), background-color .2s ease; border-radius: 10px; }
+.topic-row:hover { transform: translateX(6px); background: rgba(239,246,255,.7); }
+.practice-item { animation: vx-slide-left .6s var(--ease-out-expo) both; }
+.practice-item:hover { box-shadow: 0 10px 26px rgba(37,99,235,.12); border-color: #93c5fd; }
+.freq-pill { animation: vx-pop .5s var(--ease-bounce) both; }
+.module-badge, .marks-badge { transition: transform .2s var(--ease-bounce); }
+.practice-item:hover .module-badge { transform: scale(1.08); }
+.svg-bar-animated rect { transform-box: fill-box; transform-origin: bottom; animation: vx-bar-up .9s var(--ease-out-expo) both; }
+.svg-bar-animated rect:hover { fill: #1d4ed8; }
+.copy-q-btn:active { transform: scale(.92); }
+
+/* ---------- Auth pages ---------- */
+.auth-visual { background-size: 220% 220% !important; animation: vx-gradient 10s ease infinite !important; }
+.auth-benefit { animation: vx-slide-left .7s var(--ease-out-expo) both; }
+.auth-benefit:nth-child(1) { animation-delay: .35s; }
+.auth-benefit:nth-child(2) { animation-delay: .5s; }
+.auth-benefit:nth-child(3) { animation-delay: .65s; }
+.auth-benefit-icon { transition: transform .35s var(--ease-bounce); }
+.auth-benefit:hover .auth-benefit-icon { transform: scale(1.25) rotate(10deg); }
+.auth-input-icon { transition: color .25s ease, transform .3s var(--ease-bounce); }
+.auth-input-wrap:focus-within .auth-input-icon { color: #2563eb; transform: translateY(-50%) scale(1.2); }
+.auth-message.error { animation: vx-shake .45s ease both; }
+.auth-message.success { animation: vx-pop .45s var(--ease-bounce) both; }
+.auth-link, .auth-inline-link { position: relative; }
+.auth-eye { transition: transform .2s var(--ease-bounce); }
+.auth-eye:hover { transform: translateY(-50%) scale(1.2); }
+.auth-submit svg { transition: transform .35s var(--ease-bounce); }
+.auth-submit:hover svg { transform: scale(1.25) rotate(-8deg); }
+
+/* ---------- Profile ---------- */
+.analyze-container .report-card > div > div { transition: transform .3s var(--ease-out-expo), box-shadow .3s ease; }
+.analyze-container .report-card > div > div:hover { transform: translateX(6px); box-shadow: 0 8px 20px rgba(37,99,235,.1); }
+
+/* ---------- Waves ---------- */
+.bottom-waves path:first-child { animation: vx-wave 9s ease-in-out infinite; }
+.bottom-waves path:last-child  { animation: vx-wave 12s ease-in-out infinite reverse; }
+
+/* ---------- Typing caret (optional: <span className="vx-type">) ---------- */
+.vx-type { border-right: 2px solid #2563eb; padding-right: 4px; animation: vx-caret .8s step-end infinite; }
+
+/* ---------- Print: kill all motion ---------- */
+@media print {
+  *, *::before, *::after { animation: none !important; transition: none !important; opacity: 1 !important; transform: none !important; }
+}
+
+/* ---------- Reduced motion ---------- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+  .vx-reveal { opacity: 1; transform: none; }
+}
