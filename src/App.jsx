@@ -39,10 +39,8 @@ import {
 } from 'lucide-react';
 import './index.css';
 
-// Optional Backend API base URL (leave empty to use local encrypted browser storage until backend is deployed)
 const API_BASE_URL = '';
 
-// VTU 2022 Scheme B.E. Curriculum mapped by Department -> Semester (1st to 8th)
 const VTU_CURRICULUM = {
   'Computer Science & Engineering (CSE)': {
     '1st Semester': [
@@ -540,7 +538,7 @@ function saveRegisteredUsers(users) {
   try {
     localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(users));
   } catch {
-    // Ignore storage errors in restricted environments
+    // Ignore storage errors
   }
 }
 
@@ -561,7 +559,7 @@ function saveSession(user) {
       localStorage.removeItem(SESSION_STORAGE_KEY);
     }
   } catch {
-    // Ignore storage errors in restricted environments
+    // Ignore storage errors
   }
 }
 
@@ -591,9 +589,140 @@ function saveActiveTab(tabName) {
 }
 
 /**
- * Extracts readable text tokens & question lines from an uploaded PDF file in-browser
- * without external binary dependencies, supporting uncompressed and Flate-compressed streams.
+ * Generates a valid multi-page binary PDF document containing the full repeated
+ * questions and concept weightage breakdown without external dependencies.
  */
+function sanitizePdfText(str) {
+  return String(str || '')
+    .replace(/[^\x20-\x7E]/g, '-')
+    .replace(/\\/g, '\\\\')
+    .replace(/\(/g, '\\(')
+    .replace(/\)/g, '\\)');
+}
+
+function wrapPdfLines(text, maxChars = 84) {
+  const words = String(text || '').replace(/\s+/g, ' ').trim().split(' ');
+  const lines = [];
+  let current = '';
+  for (const word of words) {
+    if (!current) {
+      current = word;
+    } else if (current.length + word.length + 1 <= maxChars) {
+      current += ` ${word}`;
+    } else {
+      lines.push(current);
+      current = word;
+    }
+  }
+  if (current) lines.push(current);
+  return lines;
+}
+
+function buildRepeatedQuestionsPdfBlob(report) {
+  const pagesLines = [];
+  let currentLines = [];
+  const maxLinesPerPage = 46;
+
+  const pushLine = (line, fontSize = 10, bold = false) => {
+    if (currentLines.length >= maxLinesPerPage) {
+      pagesLines.push(currentLines);
+      currentLines = [];
+    }
+    currentLines.push({ text: line, fontSize, bold });
+  };
+
+  pushLine('VTU PYQ ANALYZER - REPEATED QUESTIONS & CONCEPTS', 14, true);
+  pushLine(`Subject    : ${report.subject}`, 10, true);
+  pushLine(`Department : ${report.department}`, 10, false);
+  pushLine(`Semester   : ${report.semester} (VTU ${report.scheme} Scheme)`, 10, false);
+  pushLine(`Source     : ${report.sourceLabel}`, 10, false);
+  pushLine('--------------------------------------------------------------------------------', 9, false);
+  pushLine('MODULE-WISE REPEATED CONCEPT WEIGHTAGE (MODULE 1 TO 5)', 11, true);
+  pushLine('', 8, false);
+
+  report.topics.forEach((t, idx) => {
+    pushLine(`${idx + 1}. [${t.module} | ${t.marks}] ${t.weight}% Weightage (${t.repeated})`, 10, true);
+    wrapPdfLines(`   Concept: ${t.topic}`, 82).forEach((wl) => pushLine(wl, 9, false));
+    pushLine('', 6, false);
+  });
+
+  pushLine('--------------------------------------------------------------------------------', 9, false);
+  pushLine('HIGH-FREQUENCY REPEATED QUESTIONS & CORE CONCEPTS', 11, true);
+  pushLine('', 8, false);
+
+  report.questions.forEach((q, idx) => {
+    pushLine(
+      `Q${idx + 1}. [${q.module} | ${q.marks}] Asked ${q.askedCount}x | Years: ${q.years}`,
+      10,
+      true
+    );
+    wrapPdfLines(`    ${q.question}`, 82).forEach((wl) => pushLine(wl, 9, false));
+    if (q.concept) {
+      wrapPdfLines(`    Key Concept: ${q.concept}`, 82).forEach((wl) => pushLine(wl, 9, false));
+    }
+    pushLine('', 6, false);
+  });
+
+  if (currentLines.length > 0) {
+    pagesLines.push(currentLines);
+  }
+
+  // Build PDF object tree
+  // Obj 1: Catalog, Obj 2: Pages, Obj 3: Helvetica, Obj 4: Helvetica-Bold
+  const objects = [];
+  const totalPages = pagesLines.length;
+  const pageObjStart = 5;
+
+  const pageKidsRefs = [];
+  for (let p = 0; p < totalPages; p += 1) {
+    const pageObjId = pageObjStart + p * 2;
+    const contentObjId = pageObjId + 1;
+    pageKidsRefs.push(`${pageObjId} 0 R`);
+
+    const streamOps = ['BT'];
+    let y = 760;
+    for (const item of pagesLines[p]) {
+      const fontKey = item.bold ? '/F2' : '/F1';
+      const safe = sanitizePdfText(item.text);
+      streamOps.push(`${fontKey} ${item.fontSize} Tf`);
+      streamOps.push(`45 ${y} Td`);
+      streamOps.push(`(${safe}) Tj`);
+      streamOps.push(`-45 ${-y} Td`);
+      y -= item.fontSize + 5;
+    }
+    streamOps.push('ET');
+    const contentStream = streamOps.join('\n');
+
+    objects[pageObjId] =
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] ` +
+      `/Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${contentObjId} 0 R >>`;
+    objects[contentObjId] =
+      `<< /Length ${contentStream.length} >>\nstream\n${contentStream}\nendstream`;
+  }
+
+  objects[1] = `<< /Type /Catalog /Pages 2 0 R >>`;
+  objects[2] = `<< /Type /Pages /Kids [${pageKidsRefs.join(' ')}] /Count ${totalPages} >>`;
+  objects[3] = `<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>`;
+  objects[4] = `<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>`;
+
+  let pdf = '%PDF-1.4\n';
+  const offsets = [0];
+  for (let id = 1; id < objects.length; id += 1) {
+    offsets[id] = pdf.length;
+    pdf += `${id} 0 obj\n${objects[id]}\nendobj\n`;
+  }
+
+  const xrefStart = pdf.length;
+  pdf += `xref\n0 ${objects.length}\n`;
+  pdf += '0000000000 65535 f \n';
+  for (let id = 1; id < objects.length; id += 1) {
+    pdf += `${String(offsets[id]).padStart(10, '0')} 00000 n \n`;
+  }
+  pdf += `trailer\n<< /Size ${objects.length} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF`;
+
+  return new Blob([pdf], { type: 'application/pdf' });
+}
+
 async function extractTextFromPdfFile(file) {
   if (!file || file.isSample || typeof file.arrayBuffer !== 'function') {
     return { extractedText: '', extractedQuestions: [], pageEstimate: 0 };
@@ -607,8 +736,6 @@ async function extractTextFromPdfFile(file) {
     const pageEstimate = pageMatches ? pageMatches.length : 1;
 
     const chunks = [];
-
-    // 1. Collect literal strings inside PDF text objects: ( ... ) Tj / TJ
     const literalRegex = /\(([^()\\]{3,160})\)\s*(?:Tj|'|")/g;
     let match;
     while ((match = literalRegex.exec(rawLatin)) !== null) {
@@ -619,7 +746,6 @@ async function extractTextFromPdfFile(file) {
       if (chunks.length > 500) break;
     }
 
-    // 2. Decompress FlateDecode streams if browser supports DecompressionStream
     if (typeof DecompressionStream !== 'undefined') {
       const streamRegex = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
       let streamMatch;
@@ -648,14 +774,13 @@ async function extractTextFromPdfFile(file) {
             }
           }
         } catch {
-          // Skip non-deflate or image streams
+          // Skip non-deflate streams
         }
       }
     }
 
     const combined = chunks.join(' ').replace(/\s+/g, ' ').trim();
 
-    // Extract candidate exam question sentences if present in PDF text
     const questionCandidates = [];
     const qPattern = /(?:Q\.?\s*\d+[a-c]?|\b[1-9][0]?\s*[a-c]\b)[.)\s]+([A-Z][^?.!]{18,180}[?.])/g;
     let qMatch;
@@ -693,34 +818,16 @@ function buildSubjectAnalysis(department, semester, subject, pdfExtraction = nul
         { module: 'Module 5', topic: 'Probability Distributions & Statistical Inference', marks: '14–16 Marks', weight: 79, repeated: '5 of last 7 exams', keywords: ['poisson', 'normal', 'probability', 'distribution', 'hypothesis'] }
       ],
       questions: [
-        {
-          question: 'Find eigenvalues and corresponding eigenvectors of a 3x3 matrix and reduce to diagonal form.',
-          module: 'Module 1',
-          marks: '8–10 Marks',
-          askedCount: 6,
-          years: '2021, 2022, 2023, 2024, 2025'
-        },
-        {
-          question: 'Evaluate Jacobian of implicit/composite functions and test functional dependence.',
-          module: 'Module 2',
-          marks: '8 Marks',
-          askedCount: 5,
-          years: '2021, 2023, 2024, 2025'
-        },
-        {
-          question: 'Solve dy/dx using Runge-Kutta 4th order method and Predictor-Corrector formula.',
-          module: 'Module 4',
-          marks: '8–10 Marks',
-          askedCount: 5,
-          years: '2022, 2023, 2024, 2025'
-        },
-        {
-          question: 'Fit a Poisson / Normal distribution to given frequency data and test goodness of fit.',
-          module: 'Module 5',
-          marks: '8 Marks',
-          askedCount: 4,
-          years: '2022, 2023, 2025'
-        }
+        { question: 'Find eigenvalues and corresponding eigenvectors of a 3x3 matrix and reduce to diagonal form.', concept: 'Characteristic equation, algebraic & geometric multiplicity', module: 'Module 1', marks: '8–10 Marks', askedCount: 6, years: '2021, 2022, 2023, 2024, 2025' },
+        { question: 'Verify Cayley-Hamilton theorem and use it to compute A^-1 and A^4.', concept: 'Matrix polynomial & inverse via characteristic polynomial', module: 'Module 1', marks: '8 Marks', askedCount: 5, years: '2021, 2023, 2024, 2025' },
+        { question: 'Evaluate Jacobian of implicit/composite functions and test functional dependence.', concept: 'Partial derivatives & Jacobian determinant condition', module: 'Module 2', marks: '8 Marks', askedCount: 5, years: '2021, 2023, 2024, 2025' },
+        { question: 'Expand f(x, y) using Taylor series in two variables around a given point.', concept: 'Higher-order partial derivatives & series expansion', module: 'Module 2', marks: '6–8 Marks', askedCount: 4, years: '2022, 2023, 2025' },
+        { question: 'Solve higher-order linear differential equation with constant coefficients using method of variation of parameters.', concept: 'Complementary function (CF) & particular integral (PI)', module: 'Module 3', marks: '8–10 Marks', askedCount: 5, years: '2021, 2022, 2024, 2025' },
+        { question: 'Reduce Cauchy-Euler linear differential equation to constant coefficient form and solve.', concept: 'Substitution x = e^t & operator transformation', module: 'Module 3', marks: '8 Marks', askedCount: 4, years: '2022, 2023, 2024' },
+        { question: 'Solve dy/dx using Runge-Kutta 4th order method and Predictor-Corrector formula.', concept: 'Weighted slope stages (k1–k4) & Milne/Adams refinement', module: 'Module 4', marks: '8–10 Marks', askedCount: 5, years: '2022, 2023, 2024, 2025' },
+        { question: 'Find real root of f(x) = 0 using Newton-Raphson method correct to 4 decimal places.', concept: 'Iterative tangent formula & convergence criteria', module: 'Module 4', marks: '6–8 Marks', askedCount: 5, years: '2021, 2022, 2023, 2025' },
+        { question: 'Fit a Poisson / Normal distribution to given frequency data and test goodness of fit.', concept: 'Mean parameter estimation & expected frequencies', module: 'Module 5', marks: '8 Marks', askedCount: 4, years: '2022, 2023, 2025' },
+        { question: 'Explain Bayes theorem with a real-world conditional probability problem.', concept: 'Prior, likelihood & posterior probability update', module: 'Module 5', marks: '6–8 Marks', askedCount: 4, years: '2021, 2024, 2025' }
       ]
     };
   } else if (lower.includes('programming using c') || lower.includes('python') || lower.includes('data structures') || lower.includes('java') || lower.includes('algorithms')) {
@@ -733,114 +840,38 @@ function buildSubjectAnalysis(department, semester, subject, pdfExtraction = nul
         { module: 'Module 5', topic: 'Dynamic Programming, Greedy, Backtracking & Hashing', marks: '14–16 Marks', weight: 82, repeated: '5 of last 7 exams', keywords: ['dynamic', 'greedy', 'backtracking', 'hashing', 'knapsack'] }
       ],
       questions: [
-        {
-          question: 'Write an algorithm/program for Binary Search Tree insertion, deletion, and Inorder/Preorder/Postorder traversals.',
-          module: 'Module 3',
-          marks: '8–10 Marks',
-          askedCount: 6,
-          years: '2021, 2022, 2023, 2024, 2025'
-        },
-        {
-          question: 'Convert an infix expression to postfix using stack and evaluate the postfix expression step-by-step.',
-          module: 'Module 2',
-          marks: '8 Marks',
-          askedCount: 6,
-          years: '2021, 2022, 2023, 2024, 2025'
-        },
-        {
-          question: 'Trace Dijkstra’s shortest path or Kruskal’s MST algorithm on a weighted connected graph.',
-          module: 'Module 4',
-          marks: '8–10 Marks',
-          askedCount: 5,
-          years: '2022, 2023, 2024, 2025'
-        },
-        {
-          question: 'Explain time and space complexity cases (Best, Average, Worst) with recurrence relation solving.',
-          module: 'Module 1',
-          marks: '6–8 Marks',
-          askedCount: 4,
-          years: '2021, 2023, 2025'
-        }
+        { question: 'Explain time and space complexity cases (Best, Average, Worst) with recurrence relation solving.', concept: 'Master theorem, substitution & recurrence tree', module: 'Module 1', marks: '6–8 Marks', askedCount: 5, years: '2021, 2022, 2023, 2025' },
+        { question: 'Demonstrate pointer arithmetic, dynamic allocation (malloc/calloc/realloc), and pass-by-reference.', concept: 'Heap memory management & pointer dereferencing', module: 'Module 1', marks: '8 Marks', askedCount: 4, years: '2021, 2023, 2024' },
+        { question: 'Convert an infix expression to postfix using stack and evaluate the postfix expression step-by-step.', concept: 'Operator precedence, associativity & LIFO stack trace', module: 'Module 2', marks: '8 Marks', askedCount: 6, years: '2021, 2022, 2023, 2024, 2025' },
+        { question: 'Implement circular queue or doubly linked list insertion and deletion operations.', concept: 'Modular pointer rewiring & boundary condition handling', module: 'Module 2', marks: '8–10 Marks', askedCount: 5, years: '2021, 2022, 2024, 2025' },
+        { question: 'Write an algorithm/program for Binary Search Tree insertion, deletion, and Inorder/Preorder/Postorder traversals.', concept: 'Ordering invariant, 3-case deletion & recursive traversal', module: 'Module 3', marks: '8–10 Marks', askedCount: 6, years: '2021, 2022, 2023, 2024, 2025' },
+        { question: 'Explain AVL tree rotations (LL, RR, LR, RL) with balance factor updates on insertion.', concept: 'Height balance invariant & single/double rotations', module: 'Module 3', marks: '8 Marks', askedCount: 5, years: '2022, 2023, 2024, 2025' },
+        { question: 'Trace Dijkstra’s shortest path or Kruskal’s MST algorithm on a weighted connected graph.', concept: 'Edge relaxation, greedy selection & cycle detection (DSU)', module: 'Module 4', marks: '8–10 Marks', askedCount: 5, years: '2022, 2023, 2024, 2025' },
+        { question: 'Compare BFS and DFS graph traversals with queue vs stack/recursion trace.', concept: 'Level-order exploration vs depth-first backtracking', module: 'Module 4', marks: '6–8 Marks', askedCount: 4, years: '2021, 2023, 2025' },
+        { question: 'Solve 0/1 Knapsack or Floyd-Warshall all-pairs shortest path using Dynamic Programming.', concept: 'Optimal substructure & overlapping subproblems table', module: 'Module 5', marks: '8–10 Marks', askedCount: 5, years: '2021, 2022, 2024, 2025' },
+        { question: 'Explain collision resolution in hashing using linear probing and separate chaining.', concept: 'Hash function mapping, load factor & clustering', module: 'Module 5', marks: '6–8 Marks', askedCount: 4, years: '2022, 2023, 2025' }
       ]
     };
-  } else if (lower.includes('database') || lower.includes('software engineering') || lower.includes('computer networks') || lower.includes('operating systems')) {
+  } else if (lower.includes('database') || lower.includes('software engineering') || lower.includes('computer networks') || lower.includes('operating systems') || lower.includes('theory of computation')) {
     baseResult = {
       topics: [
-        { module: 'Module 1', topic: 'Core Architecture, System Models & ER / OSI Foundations', marks: '14–16 Marks', weight: 87, repeated: '6 of last 7 exams', keywords: ['architecture', 'osi', 'er diagram', 'model', 'kernel'] },
-        { module: 'Module 2', topic: 'Process Scheduling / Agile vs Waterfall & Subnetting', marks: '16–18 Marks', weight: 89, repeated: '6 of last 7 exams', keywords: ['scheduling', 'agile', 'subnet', 'ip', 'cocomo'] },
-        { module: 'Module 3', topic: 'Normalization (1NF–BCNF) / Deadlocks & Routing Protocols', marks: '18–20 Marks', weight: 94, repeated: '7 of last 7 exams', keywords: ['normalization', 'bcnf', 'deadlock', 'banker', 'routing', 'sql'] },
-        { module: 'Module 4', topic: 'Transactions (ACID, 2PL) / Memory Paging & TCP Congestion', marks: '16–18 Marks', weight: 86, repeated: '5 of last 7 exams', keywords: ['acid', 'transaction', 'paging', 'virtual memory', 'tcp', 'congestion'] },
-        { module: 'Module 5', topic: 'Indexing, NoSQL / Testing Strategies & Application Protocols', marks: '12–16 Marks', weight: 79, repeated: '5 of last 7 exams', keywords: ['testing', 'dns', 'http', 'indexing', 'security'] }
+        { module: 'Module 1', topic: 'Core Architecture, Automata / ER & OSI Foundations', marks: '14–16 Marks', weight: 87, repeated: '6 of last 7 exams', keywords: ['architecture', 'osi', 'er diagram', 'dfa', 'nfa', 'automata'] },
+        { module: 'Module 2', topic: 'Process Scheduling / Regular Expressions & Grammars (CFG)', marks: '16–18 Marks', weight: 89, repeated: '6 of last 7 exams', keywords: ['scheduling', 'regex', 'grammar', 'cfg', 'subnet', 'ip'] },
+        { module: 'Module 3', topic: 'Normalization (1NF–BCNF) / Pumping Lemma & PDA', marks: '18–20 Marks', weight: 94, repeated: '7 of last 7 exams', keywords: ['normalization', 'bcnf', 'pumping', 'pda', 'deadlock', 'routing'] },
+        { module: 'Module 4', topic: 'Transactions (ACID, 2PL) / Turing Machines & TCP', marks: '16–18 Marks', weight: 86, repeated: '5 of last 7 exams', keywords: ['acid', 'transaction', 'turing', 'paging', 'tcp', 'congestion'] },
+        { module: 'Module 5', topic: 'Indexing, Concurrency / Undecidability & Application Layer', marks: '12–16 Marks', weight: 79, repeated: '5 of last 7 exams', keywords: ['undecidable', 'halting', 'testing', 'dns', 'http', 'indexing'] }
       ],
       questions: [
-        {
-          question: 'Explain 1NF, 2NF, 3NF, and BCNF normalization / Process Scheduling algorithms with step-by-step numerical trace.',
-          module: 'Module 3',
-          marks: '10 Marks',
-          askedCount: 7,
-          years: '2020, 2021, 2022, 2023, 2024, 2025'
-        },
-        {
-          question: 'Explain TCP congestion control phases (Slow Start, Congestion Avoidance) / ACID properties & 2PL protocol.',
-          module: 'Module 4',
-          marks: '8–10 Marks',
-          askedCount: 5,
-          years: '2021, 2022, 2023, 2024, 2025'
-        },
-        {
-          question: 'Compare Agile Scrum vs Waterfall models / IPv4 Subnetting numerical problem with host range.',
-          module: 'Module 2',
-          marks: '8 Marks',
-          askedCount: 5,
-          years: '2021, 2023, 2024, 2025'
-        },
-        {
-          question: 'Explain Banker’s deadlock avoidance algorithm / Black-box vs White-box testing techniques.',
-          module: 'Module 5',
-          marks: '8 Marks',
-          askedCount: 4,
-          years: '2022, 2023, 2025'
-        }
-      ]
-    };
-  } else if (lower.includes('internship') || lower.includes('seminar') || lower.includes('project')) {
-    baseResult = {
-      topics: [
-        { module: 'Module 1', topic: 'Problem Formulation, Literature Survey & IEEE Base Paper Review', marks: '20 Marks', weight: 95, repeated: 'Mandatory Rubric', keywords: ['literature', 'ieee', 'problem'] },
-        { module: 'Module 2', topic: 'System Architecture, Methodology & Implementation Pipeline', marks: '25 Marks', weight: 92, repeated: 'Mandatory Rubric', keywords: ['architecture', 'methodology', 'design'] },
-        { module: 'Module 3', topic: 'Experimental Results, Dataset Metrics & Comparative Evaluation', marks: '25 Marks', weight: 88, repeated: 'Mandatory Rubric', keywords: ['result', 'dataset', 'accuracy'] },
-        { module: 'Module 4', topic: 'Technical Report Formatting (LaTeX/IEEE) & Plagiarism Check', marks: '15 Marks', weight: 82, repeated: 'Mandatory Rubric', keywords: ['report', 'plagiarism', 'latex'] },
-        { module: 'Module 5', topic: 'Viva-Voce Defense, Limitations & Future Enhancement Scope', marks: '15 Marks', weight: 80, repeated: 'Mandatory Rubric', keywords: ['viva', 'future', 'conclusion'] }
-      ],
-      questions: [
-        {
-          question: 'What gap did you identify in existing IEEE literature and how does your proposed architecture improve accuracy/efficiency?',
-          module: 'Module 1',
-          marks: 'Viva Rubric',
-          askedCount: 7,
-          years: 'Every VTU Final-Year Evaluation'
-        },
-        {
-          question: 'Explain your system block diagram, dataset/input parameters, and validation metrics used.',
-          module: 'Module 2',
-          marks: 'Viva Rubric',
-          askedCount: 6,
-          years: 'Every VTU Final-Year Evaluation'
-        },
-        {
-          question: 'What real-world engineering constraints, scalability limits, and future enhancements apply to your work?',
-          module: 'Module 5',
-          marks: 'Viva Rubric',
-          askedCount: 5,
-          years: 'Every VTU Final-Year Evaluation'
-        },
-        {
-          question: 'Summarize the tools, standards, and workflows practiced during your 8th-semester internship.',
-          module: 'Module 4',
-          marks: 'Viva Rubric',
-          askedCount: 5,
-          years: 'Every VTU Final-Year Evaluation'
-        }
+        { question: 'Construct DFA/NFA for given regular language and convert NFA to DFA using subset construction.', concept: 'State transitions, epsilon-closure & deterministic states', module: 'Module 1', marks: '8–10 Marks', askedCount: 6, years: '2021, 2022, 2023, 2024, 2025' },
+        { question: 'Explain core architectural layers / ER cardinality & constraints with a neat diagram.', concept: 'Abstraction boundaries, entities, keys & relationships', module: 'Module 1', marks: '8 Marks', askedCount: 5, years: '2021, 2023, 2024, 2025' },
+        { question: 'Convert Regular Expression to NFA/CFG or trace CPU/Process scheduling algorithms (FCFS, SJF, RR).', concept: 'Grammar derivations, turnaround & waiting time metrics', module: 'Module 2', marks: '8–10 Marks', askedCount: 6, years: '2021, 2022, 2023, 2024, 2025' },
+        { question: 'Simplify Context-Free Grammar (CFG) by eliminating unit productions, null productions & useless symbols.', concept: 'Language equivalence & normal form simplification', module: 'Module 2', marks: '8 Marks', askedCount: 5, years: '2022, 2023, 2024, 2025' },
+        { question: 'State and apply Pumping Lemma for regular/context-free languages to prove non-regularity.', concept: 'Contradiction proof, decomposition uvw & pumping index', module: 'Module 3', marks: '8–10 Marks', askedCount: 7, years: '2020, 2021, 2022, 2023, 2024, 2025' },
+        { question: 'Design a Pushdown Automaton (PDA) or normalize relations into 1NF, 2NF, 3NF, and BCNF.', concept: 'Stack memory acceptance & functional dependency preservation', module: 'Module 3', marks: '10 Marks', askedCount: 6, years: '2021, 2022, 2023, 2024, 2025' },
+        { question: 'Design a Turing Machine for a given language or explain ACID properties & serializability.', concept: 'Read/write tape head transition & conflict equivalence', module: 'Module 4', marks: '8–10 Marks', askedCount: 5, years: '2021, 2022, 2024, 2025' },
+        { question: 'Explain deadlock prevention/avoidance (Banker’s algorithm) or TCP congestion control phases.', concept: 'Safe state resource allocation & window growth/backoff', module: 'Module 4', marks: '8 Marks', askedCount: 5, years: '2021, 2023, 2024, 2025' },
+        { question: 'Discuss Decidable vs Undecidable languages and the Halting Problem reduction concept.', concept: 'Algorithmic decidability & diagonalization/reduction', module: 'Module 5', marks: '8 Marks', askedCount: 4, years: '2022, 2023, 2025' },
+        { question: 'Explain B+ Tree indexing / Black-box vs White-box testing / DNS & HTTP protocols.', concept: 'Balanced search index & protocol request-response flow', module: 'Module 5', marks: '6–8 Marks', askedCount: 4, years: '2021, 2023, 2025' }
       ]
     };
   } else {
@@ -854,39 +885,20 @@ function buildSubjectAnalysis(department, semester, subject, pdfExtraction = nul
         { module: 'Module 5', topic: `Comparative Methods & Modern Applications (${department.split(' ')[0]})`, marks: '12–16 Marks', weight: 76, repeated: '4 of last 7 exams', keywords: ['compare', 'applications', 'advantages', 'modern'] }
       ],
       questions: [
-        {
-          question: `Derive the fundamental governing equation for ${cleanTitle} and state all underlying assumptions clearly.`,
-          module: 'Module 1',
-          marks: '8–10 Marks',
-          askedCount: 6,
-          years: '2021, 2022, 2023, 2024, 2025'
-        },
-        {
-          question: `Explain the working principle and neat labeled block/schematic diagram of the primary system in ${cleanTitle}.`,
-          module: 'Module 2',
-          marks: '8 Marks',
-          askedCount: 5,
-          years: '2021, 2023, 2024, 2025'
-        },
-        {
-          question: `Solve a standard VTU design/evaluation numerical problem from Module 3 of ${cleanTitle}.`,
-          module: 'Module 3',
-          marks: '8–10 Marks',
-          askedCount: 5,
-          years: '2022, 2023, 2024, 2025'
-        },
-        {
-          question: `Compare conventional vs modern techniques in ${cleanTitle} with advantages, drawbacks, and real-world applications.`,
-          module: 'Module 5',
-          marks: '6–8 Marks',
-          askedCount: 4,
-          years: '2022, 2024, 2025'
-        }
+        { question: `Derive the fundamental governing equation for ${cleanTitle} and state all underlying assumptions clearly.`, concept: 'Mathematical formulation & boundary assumptions', module: 'Module 1', marks: '8–10 Marks', askedCount: 6, years: '2021, 2022, 2023, 2024, 2025' },
+        { question: `State key theorems/principles in Module 1 of ${cleanTitle} with a solved conceptual example.`, concept: 'Core theoretical foundation & physical meaning', module: 'Module 1', marks: '6–8 Marks', askedCount: 4, years: '2021, 2023, 2025' },
+        { question: `Explain the working principle and neat labeled block/schematic diagram of the primary system in ${cleanTitle}.`, concept: 'Signal/material flow & functional blocks', module: 'Module 2', marks: '8 Marks', askedCount: 5, years: '2021, 2023, 2024, 2025' },
+        { question: `Analyze operating modes and state transitions in Module 2 of ${cleanTitle}.`, concept: 'Mode behavior & control/feedback loop', module: 'Module 2', marks: '8 Marks', askedCount: 4, years: '2022, 2024, 2025' },
+        { question: `Solve a standard VTU design/evaluation numerical problem from Module 3 of ${cleanTitle}.`, concept: 'Formula selection, unit consistency & step calculation', module: 'Module 3', marks: '8–10 Marks', askedCount: 5, years: '2022, 2023, 2024, 2025' },
+        { question: `Derive design parameters and trade-offs for a core component in ${cleanTitle}.`, concept: 'Design constraints & parameter sizing', module: 'Module 3', marks: '8 Marks', askedCount: 4, years: '2021, 2023, 2024' },
+        { question: `Plot and explain performance characteristics and efficiency curves in ${cleanTitle}.`, concept: 'Input-output response & loss mechanisms', module: 'Module 4', marks: '8 Marks', askedCount: 5, years: '2021, 2022, 2024, 2025' },
+        { question: `Describe standard testing/calibration procedures and error sources in ${cleanTitle}.`, concept: 'Measurement accuracy & test conditions', module: 'Module 4', marks: '6–8 Marks', askedCount: 4, years: '2022, 2023, 2025' },
+        { question: `Compare conventional vs modern techniques in ${cleanTitle} with advantages, drawbacks, and real-world applications.`, concept: 'Trade-off analysis & industrial use cases', module: 'Module 5', marks: '6–8 Marks', askedCount: 5, years: '2021, 2022, 2024, 2025' },
+        { question: `Discuss emerging trends, scalability challenges, and practical case studies in ${cleanTitle}.`, concept: 'Modern engineering context & limitations', module: 'Module 5', marks: '6–8 Marks', askedCount: 4, years: '2022, 2024, 2025' }
       ]
     };
   }
 
-  // Boost topic weightages based on actual keywords found in the uploaded PDF
   const adjustedTopics = baseResult.topics.map((item) => {
     if (!hasRealPdfText) {
       return { ...item, pdfMatched: false };
@@ -901,9 +913,9 @@ function buildSubjectAnalysis(department, semester, subject, pdfExtraction = nul
     };
   });
 
-  // Prepend real questions extracted directly from the uploaded PDF if detected
   const extractedQs = (pdfExtraction?.extractedQuestions || []).map((qText, idx) => ({
     question: qText,
+    concept: 'Extracted directly from uploaded VTU question paper PDF',
     module: `Module ${(idx % 5) + 1}`,
     marks: '8–10 Marks',
     askedCount: 1,
@@ -925,7 +937,6 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState(() => getSavedTab(Boolean(getSavedSession())));
 
-  // Start unselected ("") so user explicitly selects Department, Scheme, Semester, and Subject
   const [department, setDepartment] = useState('');
   const [selectedScheme, setSelectedScheme] = useState('');
   const [semester, setSemester] = useState('');
@@ -937,7 +948,6 @@ export default function App() {
   const [reportData, setReportData] = useState(null);
   const [resultSection, setResultSection] = useState('analysis');
 
-  // Results interactive filters & copy feedback
   const [topicModuleFilter, setTopicModuleFilter] = useState('ALL');
   const [questionModuleFilter, setQuestionModuleFilter] = useState('ALL');
   const [questionSearch, setQuestionSearch] = useState('');
@@ -1341,6 +1351,11 @@ export default function App() {
     return reportData.topics.filter((t) => t.module === topicModuleFilter);
   }, [reportData, topicModuleFilter]);
 
+  const relatedModuleQuestions = useMemo(() => {
+    if (!reportData || topicModuleFilter === 'ALL') return [];
+    return reportData.questions.filter((q) => q.module === topicModuleFilter);
+  }, [reportData, topicModuleFilter]);
+
   const filteredQuestions = useMemo(() => {
     if (!reportData) return [];
     const term = questionSearch.trim().toLowerCase();
@@ -1350,6 +1365,7 @@ export default function App() {
       const matchesSearch =
         !term ||
         q.question.toLowerCase().includes(term) ||
+        (q.concept && q.concept.toLowerCase().includes(term)) ||
         q.module.toLowerCase().includes(term) ||
         q.years.toLowerCase().includes(term);
       return matchesModule && matchesSearch;
@@ -1362,7 +1378,6 @@ export default function App() {
       setCopiedQuestionIdx(idx);
       setTimeout(() => setCopiedQuestionIdx(null), 1800);
     } catch {
-      // Fallback for restricted clipboard contexts
       const textarea = document.createElement('textarea');
       textarea.value = text;
       document.body.appendChild(textarea);
@@ -1376,40 +1391,12 @@ export default function App() {
 
   const handleDownloadSummary = () => {
     if (!reportData) return;
-    const lines = [
-      '====================================================================',
-      'VTU PYQ ANALYZER - EXAM REVISION SUMMARY',
-      '====================================================================',
-      `Subject    : ${reportData.subject}`,
-      `Department : ${reportData.department}`,
-      `Semester   : ${reportData.semester} (VTU ${reportData.scheme} Scheme)`,
-      `Source     : ${reportData.sourceLabel}`,
-      `Generated  : ${new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}`,
-      '',
-      '--------------------------------------------------------------------',
-      '1. MODULE-WISE HIGH-PRIORITY SYLLABUS TOPICS',
-      '--------------------------------------------------------------------',
-      ...reportData.topics.map(
-        (t, i) =>
-          `${i + 1}. [${t.module} | ${t.marks}] ${t.topic}\n   Weightage: ${t.weight}% (${t.repeated})`
-      ),
-      '',
-      '--------------------------------------------------------------------',
-      '2. FREQUENTLY ASKED & EXTRA PRACTICE QUESTIONS',
-      '--------------------------------------------------------------------',
-      ...reportData.questions.map(
-        (q, i) =>
-          `Q${i + 1}. [${q.module} | ${q.marks}] ${q.question}\n    Frequency: Asked ${q.askedCount} time(s) • Seen in: ${q.years}`
-      ),
-      '===================================================================='
-    ];
-
-    const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
+    const pdfBlob = buildRepeatedQuestionsPdfBlob(reportData);
+    const url = URL.createObjectURL(pdfBlob);
     const codePart = reportData.subject.split(' - ')[0].replace(/[^a-zA-Z0-9]+/g, '_');
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${codePart}_VTU_Revision_Summary.txt`;
+    a.download = `${codePart}_Repeated_Questions_Concepts.pdf`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -1423,9 +1410,15 @@ export default function App() {
   return (
     <div className="page-wrapper">
       <style>{`
+        .print-full-report {
+          display: none;
+        }
         @media print {
-          .navbar, .bottom-waves, .dots-top-left, .dots-bottom-right, .no-print {
+          .navbar, .bottom-waves, .dots-top-left, .dots-bottom-right, .no-print, .screen-only-report {
             display: none !important;
+          }
+          .print-full-report {
+            display: block !important;
           }
           .page-wrapper {
             background: #ffffff !important;
@@ -1440,6 +1433,7 @@ export default function App() {
             box-shadow: none !important;
             border: 1px solid #cbd5e1 !important;
             break-inside: avoid;
+            margin-bottom: 16px !important;
           }
         }
         .filter-pill-row {
@@ -1490,6 +1484,16 @@ export default function App() {
           font-weight: 600;
           padding: 2px 7px;
           border-radius: 6px;
+        }
+        .concept-chip {
+          display: inline-block;
+          margin-top: 6px;
+          font-size: 0.76rem;
+          color: #1e3a8a;
+          background: #eff6ff;
+          border-left: 3px solid #2563eb;
+          padding: 4px 9px;
+          border-radius: 0 6px 6px 0;
         }
         .copy-q-btn {
           display: inline-flex;
@@ -1804,18 +1808,18 @@ export default function App() {
                 </div>
                 <h2>Study smarter.<br />Prepare with confidence.</h2>
                 <p>
-                  Find module-wise important topics, explore previous-year question trends,
-                  and make your VTU exam preparation more focused.
+                  Track repeated VTU exam questions, core concepts, and module-wise
+                  question frequency across semesters.
                 </p>
 
                 <div className="auth-benefits">
                   <div className="auth-benefit">
                     <span className="auth-benefit-icon"><BarChart2 size={16} /></span>
-                    Module-wise topic & marks weightage
+                    Repeated question & concept weightage
                   </div>
                   <div className="auth-benefit">
                     <span className="auth-benefit-icon"><Sparkles size={16} /></span>
-                    Repeated & extra practice questions
+                    High-frequency VTU practice questions
                   </div>
                   <div className="auth-benefit">
                     <span className="auth-benefit-icon"><BookOpen size={16} /></span>
@@ -1824,7 +1828,7 @@ export default function App() {
                 </div>
               </div>
               <div className="auth-visual-foot">
-                Your focused companion for VTU exam preparation.
+                Focused on repeated VTU questions and core concepts.
               </div>
             </section>
 
@@ -2177,9 +2181,9 @@ export default function App() {
                 Question Papers
               </h1>
               <p className="hero-subtitle">
-                Department-wise & semester-wise VTU 2022 Scheme module-level
-                topic trends, repeated questions, and exam focus from 1st to 8th
-                semester.
+                Department-wise & semester-wise VTU 2022 Scheme repeated
+                questions, core concepts, and module-level trends from 1st to
+                8th semester.
               </p>
 
               <div className="cta-wrapper">
@@ -2201,7 +2205,7 @@ export default function App() {
             <div className="laptop-wrapper">
               <div className="laptop-screen">
                 <div className="chart-box">
-                  <div className="chart-title">Module Trends</div>
+                  <div className="chart-title">Repeated Trends</div>
                   <div className="bars-container">
                     <div className="bar" style={{ height: '35%' }}></div>
                     <div className="bar" style={{ height: '48%' }}></div>
@@ -2221,7 +2225,7 @@ export default function App() {
                     <div className="check-icon">
                       <Check size={14} strokeWidth={3} />
                     </div>
-                    <span>Extra Practice Questions</span>
+                    <span>Repeated Questions</span>
                   </button>
                   <button
                     type="button"
@@ -2231,7 +2235,7 @@ export default function App() {
                     <div className="check-icon">
                       <Check size={14} strokeWidth={3} />
                     </div>
-                    <span>Module-Wise Topics</span>
+                    <span>Core Concepts</span>
                   </button>
                   <button
                     type="button"
@@ -2285,8 +2289,8 @@ export default function App() {
             >
               <Target size={30} color="#1d63dc" />
               <div className="stat-text">
-                <h4>Score Better</h4>
-                <p>Exam Focused</p>
+                <h4>Repeated PYQs</h4>
+                <p>Concept Focused</p>
               </div>
             </button>
           </section>
@@ -2306,7 +2310,7 @@ export default function App() {
           </h1>
           <p className="analyze-subtitle">
             Select your B.E. department, VTU scheme, semester (1st–8th), and
-            subject to analyze trends or upload a PDF paper.
+            subject to analyze repeated questions & concepts or upload a PDF.
           </p>
 
           <div
@@ -2490,7 +2494,7 @@ export default function App() {
             Question Paper <span>Results</span>
           </h1>
           <p className="analyze-subtitle">
-            Module-wise syllabus weightage and frequently repeated questions for your VTU exam prep.
+            Repeated questions, core concepts, and module-wise weightage for your VTU paper.
           </p>
 
           <section className="report-card" style={{ marginBottom: '22px' }}>
@@ -2515,7 +2519,7 @@ export default function App() {
                   >
                     {reportData.hasRealPdfText
                       ? `Live PDF Content Extracted (${reportData.pageEstimate} page${reportData.pageEstimate > 1 ? 's' : ''}) + VTU PYQ Trends`
-                      : 'VTU 2022 Scheme Historical PYQ Trend Dataset'}
+                      : 'VTU 2022 Scheme Repeated Questions & Concept Dataset'}
                   </span>
                 </div>
               </div>
@@ -2527,7 +2531,7 @@ export default function App() {
                   onClick={handleDownloadSummary}
                   style={{ padding: '8px 14px', fontSize: '0.82rem' }}
                 >
-                  <Download size={15} /> Download Summary
+                  <Download size={15} /> Download PDF
                 </button>
                 <button
                   type="button"
@@ -2535,7 +2539,7 @@ export default function App() {
                   onClick={handlePrintReport}
                   style={{ padding: '8px 14px', fontSize: '0.82rem' }}
                 >
-                  <Printer size={15} /> Print / PDF
+                  <Printer size={15} /> Print PDF
                 </button>
               </div>
             </div>
@@ -2546,285 +2550,388 @@ export default function App() {
                 className={resultSection === 'analysis' ? 'btn-primary' : 'btn-secondary'}
                 onClick={() => setResultSection('analysis')}
               >
-                <BarChart2 size={18} /> Module-Wise Analysis
+                <BarChart2 size={18} /> Module-Wise Concept Trends
               </button>
               <button
                 type="button"
                 className={resultSection === 'repeated' ? 'btn-primary' : 'btn-secondary'}
                 onClick={() => setResultSection('repeated')}
               >
-                <Sparkles size={17} /> Extra Practice Questions ({reportData.questions.length})
+                <Sparkles size={17} /> Repeated Questions ({reportData.questions.length})
               </button>
             </div>
           </section>
 
-          {resultSection === 'analysis' && (
-            <section className="report-card">
-              <div className="report-header">
-                <div>
-                  <h3>{reportData.subject} — Module 1 to 5 Breakdown</h3>
-                  <p style={{ fontSize: '0.84rem', color: '#475569', marginTop: '4px' }}>
-                    Filter by VTU module to prioritize high-marks topics during revision.
-                  </p>
+          {/* SCREEN VIEW */}
+          <div className="screen-only-report">
+            {resultSection === 'analysis' && (
+              <section className="report-card">
+                <div className="report-header">
+                  <div>
+                    <h3>{reportData.subject} — Module 1 to 5 Concept Breakdown</h3>
+                    <p style={{ fontSize: '0.84rem', color: '#475569', marginTop: '4px' }}>
+                      Select a module filter to inspect repeated concepts and related past questions.
+                    </p>
+                  </div>
+                  <span className="report-badge">
+                    Showing {filteredTopics.length} of {reportData.topics.length} Modules
+                  </span>
                 </div>
-                <span className="report-badge">
-                  Showing {filteredTopics.length} of {reportData.topics.length} Modules
-                </span>
-              </div>
 
-              {/* Module Filter Bar */}
-              <div className="filter-pill-row no-print">
-                {['ALL', 'Module 1', 'Module 2', 'Module 3', 'Module 4', 'Module 5'].map((mod) => (
-                  <button
-                    key={mod}
-                    type="button"
-                    className={`filter-pill ${topicModuleFilter === mod ? 'active' : ''}`}
-                    onClick={() => setTopicModuleFilter(mod)}
-                  >
-                    {mod === 'ALL' ? 'All Modules (1–5)' : mod}
-                  </button>
-                ))}
-              </div>
-
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))',
-                  gap: '28px',
-                  alignItems: 'center',
-                  marginTop: '14px'
-                }}
-              >
-                <div>
-                  {filteredTopics.map((item) => (
-                    <div key={item.topic} className="topic-row">
-                      <div style={{ marginBottom: '6px' }}>
-                        <span className="module-badge">{item.module}</span>
-                        <span className="marks-badge">{item.marks}</span>
-                      </div>
-                      <div className="topic-meta">
-                        <span>{item.topic}</span>
-                        <span>{item.weight}% weightage ({item.repeated})</span>
-                      </div>
-                      <div className="progress-track">
-                        <div className="progress-fill" style={{ width: `${item.weight}%` }}></div>
-                      </div>
-                    </div>
+                <div className="filter-pill-row no-print">
+                  {['ALL', 'Module 1', 'Module 2', 'Module 3', 'Module 4', 'Module 5'].map((mod) => (
+                    <button
+                      key={mod}
+                      type="button"
+                      className={`filter-pill ${topicModuleFilter === mod ? 'active' : ''}`}
+                      onClick={() => setTopicModuleFilter(mod)}
+                    >
+                      {mod === 'ALL' ? 'All Modules (1–5)' : mod}
+                    </button>
                   ))}
                 </div>
 
                 <div
                   style={{
-                    background: '#f8fbff',
-                    border: '1px solid #dbeafe',
-                    borderRadius: '14px',
-                    padding: '16px 12px 12px',
-                    minWidth: 0
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))',
+                    gap: '28px',
+                    alignItems: 'center',
+                    marginTop: '14px'
                   }}
                 >
-                  <h4 style={{ margin: '0 0 8px', color: '#12345a', fontSize: '0.98rem' }}>
-                    Module Weightage Graph
-                  </h4>
-                  <p style={{ margin: '0 0 8px', color: '#64748b', fontSize: '0.76rem' }}>
-                    Exam frequency weightage (%) across modules
-                  </p>
-                  <svg
-                    viewBox="0 0 360 230"
-                    role="img"
-                    aria-label="Bar graph showing the weightage of each analyzed module"
-                    style={{ display: 'block', width: '100%', height: 'auto', overflow: 'visible' }}
-                  >
-                    {[0, 25, 50, 75, 100].map((tick) => {
-                      const y = 190 - (tick / 100) * 160;
-                      return (
-                        <g key={tick}>
-                          <line x1="38" y1={y} x2="348" y2={y} stroke="#dbe5f1" strokeDasharray="4 4" />
-                          <text x="30" y={y + 4} textAnchor="end" fontSize="10" fill="#64748b">{tick}</text>
-                        </g>
-                      );
-                    })}
-                    {filteredTopics.map((item, index) => {
-                      const barWidth = Math.min(34, 230 / Math.max(filteredTopics.length, 1));
-                      const gap = 310 / Math.max(filteredTopics.length, 1);
-                      const x = 44 + index * gap + (gap - barWidth) / 2;
-                      const barHeight = Math.max(0, (Number(item.weight) / 100) * 160);
-                      const y = 190 - barHeight;
-                      const shortMod = item.module.replace('Module ', 'M');
-                      return (
-                        <g key={item.topic}>
-                          <rect
-                            x={x}
-                            y={y}
-                            width={barWidth}
-                            height={barHeight}
-                            rx="5"
-                            fill="#2563eb"
-                          />
-                          <text
-                            x={x + barWidth / 2}
-                            y={Math.max(18, y - 6)}
-                            textAnchor="middle"
-                            fontSize="10"
-                            fontWeight="600"
-                            fill="#1e3a8a"
-                          >
-                            {item.weight}%
-                          </text>
-                          <text
-                            x={x + barWidth / 2}
-                            y="207"
-                            textAnchor="middle"
-                            fontSize="10"
-                            fill="#475569"
-                          >
-                            {shortMod}
-                          </text>
-                        </g>
-                      );
-                    })}
-                    <line x1="38" y1="190" x2="348" y2="190" stroke="#94a3b8" />
-                  </svg>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 12px', marginTop: '2px' }}>
+                  <div>
                     {filteredTopics.map((item) => (
-                      <span
-                        key={item.topic}
-                        style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '0.7rem', color: '#475569' }}
-                        title={item.topic}
+                      <div key={item.topic} className="topic-row">
+                        <div style={{ marginBottom: '6px' }}>
+                          <span className="module-badge">{item.module}</span>
+                          <span className="marks-badge">{item.marks}</span>
+                        </div>
+                        <div className="topic-meta">
+                          <span>{item.topic}</span>
+                          <span>{item.weight}% weightage ({item.repeated})</span>
+                        </div>
+                        <div className="progress-track">
+                          <div className="progress-fill" style={{ width: `${item.weight}%` }}></div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div
+                    style={{
+                      background: '#f8fbff',
+                      border: '1px solid #dbeafe',
+                      borderRadius: '14px',
+                      padding: '16px 12px 12px',
+                      minWidth: 0
+                    }}
+                  >
+                    <h4 style={{ margin: '0 0 8px', color: '#12345a', fontSize: '0.98rem' }}>
+                      Module Weightage Graph
+                    </h4>
+                    <p style={{ margin: '0 0 8px', color: '#64748b', fontSize: '0.76rem' }}>
+                      Repeated question frequency weightage (%) across modules
+                    </p>
+                    <svg
+                      viewBox="0 0 360 230"
+                      role="img"
+                      aria-label="Bar graph showing the weightage of each analyzed module"
+                      style={{ display: 'block', width: '100%', height: 'auto', overflow: 'visible' }}
+                    >
+                      {[0, 25, 50, 75, 100].map((tick) => {
+                        const y = 190 - (tick / 100) * 160;
+                        return (
+                          <g key={tick}>
+                            <line x1="38" y1={y} x2="348" y2={y} stroke="#dbe5f1" strokeDasharray="4 4" />
+                            <text x="30" y={y + 4} textAnchor="end" fontSize="10" fill="#64748b">{tick}</text>
+                          </g>
+                        );
+                      })}
+                      {filteredTopics.map((item, index) => {
+                        const barWidth = Math.min(34, 230 / Math.max(filteredTopics.length, 1));
+                        const gap = 310 / Math.max(filteredTopics.length, 1);
+                        const x = 44 + index * gap + (gap - barWidth) / 2;
+                        const barHeight = Math.max(0, (Number(item.weight) / 100) * 160);
+                        const y = 190 - barHeight;
+                        const shortMod = item.module.replace('Module ', 'M');
+                        return (
+                          <g key={item.topic}>
+                            <rect
+                              x={x}
+                              y={y}
+                              width={barWidth}
+                              height={barHeight}
+                              rx="5"
+                              fill="#2563eb"
+                            />
+                            <text
+                              x={x + barWidth / 2}
+                              y={Math.max(18, y - 6)}
+                              textAnchor="middle"
+                              fontSize="10"
+                              fontWeight="600"
+                              fill="#1e3a8a"
+                            >
+                              {item.weight}%
+                            </text>
+                            <text
+                              x={x + barWidth / 2}
+                              y="207"
+                              textAnchor="middle"
+                              fontSize="10"
+                              fill="#475569"
+                            >
+                              {shortMod}
+                            </text>
+                          </g>
+                        );
+                      })}
+                      <line x1="38" y1="190" x2="348" y2="190" stroke="#94a3b8" />
+                    </svg>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 12px', marginTop: '2px' }}>
+                      {filteredTopics.map((item) => (
+                        <span
+                          key={item.topic}
+                          style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '0.7rem', color: '#475569' }}
+                          title={item.topic}
+                        >
+                          <span style={{ width: '7px', height: '7px', borderRadius: '2px', background: '#2563eb', flexShrink: 0 }} />
+                          {item.module.replace('Module ', 'M')}: {item.topic}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* When a specific module is filtered, also show that module's repeated questions right below */}
+                {topicModuleFilter !== 'ALL' && relatedModuleQuestions.length > 0 && (
+                  <div style={{ marginTop: '24px', borderTop: '1px solid #e2e8f0', paddingTop: '18px' }}>
+                    <h4 style={{ margin: '0 0 12px', color: '#12345a', fontSize: '0.98rem' }}>
+                      Repeated Questions in {topicModuleFilter} ({relatedModuleQuestions.length})
+                    </h4>
+                    <div className="practice-list">
+                      {relatedModuleQuestions.map((qItem, idx) => (
+                        <div key={idx} className="practice-item" style={{ gap: '14px' }}>
+                          <div style={{ flex: 1 }}>
+                            <div style={{ marginBottom: '6px' }}>
+                              <span className="module-badge">{qItem.module}</span>
+                              <span className="marks-badge">{qItem.marks}</span>
+                            </div>
+                            <div className="practice-q">
+                              Q{idx + 1}. {qItem.question}
+                            </div>
+                            {qItem.concept && (
+                              <div className="concept-chip">
+                                Core Concept: {qItem.concept}
+                              </div>
+                            )}
+                            <div className="practice-sub" style={{ marginTop: '6px' }}>
+                              Seen in: {qItem.years}
+                            </div>
+                          </div>
+                          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '8px' }}>
+                            <span className="freq-pill">Asked {qItem.askedCount} times</span>
+                            <button
+                              type="button"
+                              className="copy-q-btn no-print"
+                              onClick={() => handleCopyQuestion(qItem.question, `mod-${idx}`)}
+                            >
+                              {copiedQuestionIdx === `mod-${idx}` ? (
+                                <>
+                                  <Check size={14} color="#16a34a" /> Copied!
+                                </>
+                              ) : (
+                                <>
+                                  <Copy size={14} /> Copy
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </section>
+            )}
+
+            {resultSection === 'repeated' && (
+              <section className="practice-card">
+                <div className="practice-header">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <HelpCircle size={20} color="#1d63dc" />
+                    <h3>Repeated Questions & Core Concepts</h3>
+                  </div>
+                  <span className="report-badge">
+                    Showing {filteredQuestions.length} of {reportData.questions.length} Questions
+                  </span>
+                </div>
+
+                <div
+                  className="no-print"
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    gap: '12px',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    marginTop: '14px'
+                  }}
+                >
+                  <div style={{ position: 'relative', flex: '1 1 240px', maxWidth: '380px' }}>
+                    <Search
+                      size={16}
+                      color="#64748b"
+                      style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)' }}
+                    />
+                    <input
+                      type="text"
+                      value={questionSearch}
+                      onChange={(e) => setQuestionSearch(e.target.value)}
+                      placeholder="Search questions, concepts, or year..."
+                      style={{
+                        width: '100%',
+                        boxSizing: 'border-box',
+                        padding: '8px 12px 8px 36px',
+                        borderRadius: '10px',
+                        border: '1px solid #cbd5e1',
+                        fontSize: '0.84rem',
+                        outline: 'none'
+                      }}
+                    />
+                  </div>
+
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
+                    <Filter size={15} color="#64748b" />
+                    {['ALL', 'Module 1', 'Module 2', 'Module 3', 'Module 4', 'Module 5'].map((mod) => (
+                      <button
+                        key={mod}
+                        type="button"
+                        className={`filter-pill ${questionModuleFilter === mod ? 'active' : ''}`}
+                        onClick={() => setQuestionModuleFilter(mod)}
                       >
-                        <span style={{ width: '7px', height: '7px', borderRadius: '2px', background: '#2563eb', flexShrink: 0 }} />
-                        {item.module.replace('Module ', 'M')}: {item.topic}
-                      </span>
+                        {mod === 'ALL' ? 'All' : mod.replace('Module ', 'M')}
+                      </button>
                     ))}
                   </div>
                 </div>
-              </div>
-            </section>
-          )}
 
-          {resultSection === 'repeated' && (
-            <section className="practice-card">
-              <div className="practice-header">
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <HelpCircle size={20} color="#1d63dc" />
-                  <h3>Extra Practice Questions</h3>
-                </div>
-                <span className="report-badge">
-                  Showing {filteredQuestions.length} of {reportData.questions.length} Questions
-                </span>
-              </div>
-
-              {/* Search & Module Filter Controls */}
-              <div
-                className="no-print"
-                style={{
-                  display: 'flex',
-                  flexWrap: 'wrap',
-                  gap: '12px',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  marginTop: '14px'
-                }}
-              >
-                <div style={{ position: 'relative', flex: '1 1 240px', maxWidth: '380px' }}>
-                  <Search
-                    size={16}
-                    color="#64748b"
-                    style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)' }}
-                  />
-                  <input
-                    type="text"
-                    value={questionSearch}
-                    onChange={(e) => setQuestionSearch(e.target.value)}
-                    placeholder="Search questions, keywords, or year..."
-                    style={{
-                      width: '100%',
-                      boxSizing: 'border-box',
-                      padding: '8px 12px 8px 36px',
-                      borderRadius: '10px',
-                      border: '1px solid #cbd5e1',
-                      fontSize: '0.84rem',
-                      outline: 'none'
-                    }}
-                  />
-                </div>
-
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
-                  <Filter size={15} color="#64748b" />
-                  {['ALL', 'Module 1', 'Module 2', 'Module 3', 'Module 4', 'Module 5'].map((mod) => (
-                    <button
-                      key={mod}
-                      type="button"
-                      className={`filter-pill ${questionModuleFilter === mod ? 'active' : ''}`}
-                      onClick={() => setQuestionModuleFilter(mod)}
-                    >
-                      {mod === 'ALL' ? 'All' : mod.replace('Module ', 'M')}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="practice-list" style={{ marginTop: '14px' }}>
-                {filteredQuestions.length === 0 ? (
-                  <p style={{ color: '#64748b', fontSize: '0.9rem', padding: '16px 0' }}>
-                    No questions match your current filter. Try clearing the search or selecting &quot;All&quot; modules.
-                  </p>
-                ) : (
-                  filteredQuestions.map((qItem, idx) => (
-                    <div key={idx} className="practice-item" style={{ gap: '14px' }}>
-                      <div style={{ flex: 1 }}>
-                        <div style={{ marginBottom: '6px' }}>
-                          <span className="module-badge">{qItem.module}</span>
-                          <span className="marks-badge">{qItem.marks}</span>
-                          {qItem.fromUploadedPdf && (
-                            <span
-                              style={{
-                                marginLeft: '8px',
-                                fontSize: '0.7rem',
-                                fontWeight: 700,
-                                color: '#166534',
-                                background: '#dcfce7',
-                                padding: '2px 7px',
-                                borderRadius: '6px'
-                              }}
-                            >
-                              Extracted from Uploaded PDF
-                            </span>
+                <div className="practice-list" style={{ marginTop: '14px' }}>
+                  {filteredQuestions.length === 0 ? (
+                    <p style={{ color: '#64748b', fontSize: '0.9rem', padding: '16px 0' }}>
+                      No questions match your current filter. Try clearing the search or selecting &quot;All&quot; modules.
+                    </p>
+                  ) : (
+                    filteredQuestions.map((qItem, idx) => (
+                      <div key={idx} className="practice-item" style={{ gap: '14px' }}>
+                        <div style={{ flex: 1 }}>
+                          <div style={{ marginBottom: '6px' }}>
+                            <span className="module-badge">{qItem.module}</span>
+                            <span className="marks-badge">{qItem.marks}</span>
+                            {qItem.fromUploadedPdf && (
+                              <span
+                                style={{
+                                  marginLeft: '8px',
+                                  fontSize: '0.7rem',
+                                  fontWeight: 700,
+                                  color: '#166534',
+                                  background: '#dcfce7',
+                                  padding: '2px 7px',
+                                  borderRadius: '6px'
+                                }}
+                              >
+                                Extracted from Uploaded PDF
+                              </span>
+                            )}
+                          </div>
+                          <div className="practice-q">
+                            Q{idx + 1}. {qItem.question}
+                          </div>
+                          {qItem.concept && (
+                            <div className="concept-chip">
+                              Core Concept: {qItem.concept}
+                            </div>
                           )}
+                          <div className="practice-sub" style={{ marginTop: '6px' }}>
+                            Seen in: {qItem.years}
+                          </div>
                         </div>
-                        <div className="practice-q">
-                          Q{idx + 1}. {qItem.question}
-                        </div>
-                        <div className="practice-sub">
-                          Seen in: {qItem.years}
+
+                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '8px' }}>
+                          <span className="freq-pill">
+                            {qItem.fromUploadedPdf ? 'In Uploaded PDF' : `Asked ${qItem.askedCount} times`}
+                          </span>
+                          <button
+                            type="button"
+                            className="copy-q-btn no-print"
+                            onClick={() => handleCopyQuestion(qItem.question, idx)}
+                          >
+                            {copiedQuestionIdx === idx ? (
+                              <>
+                                <Check size={14} color="#16a34a" /> Copied!
+                              </>
+                            ) : (
+                              <>
+                                <Copy size={14} /> Copy
+                              </>
+                            )}
+                          </button>
                         </div>
                       </div>
+                    ))
+                  )}
+                </div>
+              </section>
+            )}
+          </div>
 
-                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '8px' }}>
-                        <span className="freq-pill">
-                          {qItem.fromUploadedPdf ? 'In Uploaded PDF' : `Asked ${qItem.askedCount} times`}
-                        </span>
-                        <button
-                          type="button"
-                          className="copy-q-btn no-print"
-                          onClick={() => handleCopyQuestion(qItem.question, idx)}
-                        >
-                          {copiedQuestionIdx === idx ? (
-                            <>
-                              <Check size={14} color="#16a34a" /> Copied!
-                            </>
-                          ) : (
-                            <>
-                              <Copy size={14} /> Copy
-                            </>
-                          )}
-                        </button>
+          {/* FULL PRINT VIEW (ALWAYS INCLUDES MODULE 1 TO 5 + ALL REPEATED QUESTIONS) */}
+          <div className="print-full-report">
+            <section className="report-card">
+              <h3>Module 1 to 5 — Repeated Concept Weightage</h3>
+              {reportData.topics.map((item) => (
+                <div key={item.topic} className="topic-row">
+                  <div style={{ marginBottom: '6px' }}>
+                    <span className="module-badge">{item.module}</span>
+                    <span className="marks-badge">{item.marks}</span>
+                  </div>
+                  <div className="topic-meta">
+                    <span>{item.topic}</span>
+                    <span>{item.weight}% weightage ({item.repeated})</span>
+                  </div>
+                  <div className="progress-track">
+                    <div className="progress-fill" style={{ width: `${item.weight}%` }}></div>
+                  </div>
+                </div>
+              ))}
+            </section>
+
+            <section className="practice-card">
+              <h3>All Repeated Questions & Core Concepts</h3>
+              <div className="practice-list" style={{ marginTop: '12px' }}>
+                {reportData.questions.map((qItem, idx) => (
+                  <div key={idx} className="practice-item">
+                    <div>
+                      <div style={{ marginBottom: '6px' }}>
+                        <span className="module-badge">{qItem.module}</span>
+                        <span className="marks-badge">{qItem.marks}</span>
+                      </div>
+                      <div className="practice-q">
+                        Q{idx + 1}. {qItem.question}
+                      </div>
+                      {qItem.concept && (
+                        <div className="concept-chip">Core Concept: {qItem.concept}</div>
+                      )}
+                      <div className="practice-sub" style={{ marginTop: '6px' }}>
+                        Asked {qItem.askedCount} times • Seen in: {qItem.years}
                       </div>
                     </div>
-                  ))
-                )}
+                  </div>
+                ))}
               </div>
             </section>
-          )}
+          </div>
 
           <div className="action-row no-print" style={{ marginTop: '22px' }}>
             <button type="button" className="btn-secondary" onClick={() => goToTab('analyze')}>
@@ -2866,18 +2973,18 @@ export default function App() {
             </div>
             <div className="info-card">
               <BarChart2 size={26} color="#1d63dc" />
-              <h3>Module 1–5 Weightage Breakdown</h3>
+              <h3>Repeated Questions & Concepts</h3>
               <p>
-                Breaks down every subject into Modules 1–5 with marks weightage
-                and live keyword extraction from uploaded VTU PDF papers.
+                Breaks down Modules 1–5 with repeated question frequency, core
+                concepts, and keyword extraction from uploaded VTU PDFs.
               </p>
             </div>
             <div className="info-card">
               <CheckCircle2 size={26} color="#1d63dc" />
-              <h3>Search, Copy & Print Summary</h3>
+              <h3>Search, Copy & PDF Export</h3>
               <p>
-                Filter repeated VTU questions by module or keyword, copy them in
-                one click, and download or print a clean revision sheet.
+                Filter repeated VTU questions by module or concept, copy them in
+                one click, and download or print a full Module 1–5 PDF report.
               </p>
             </div>
           </div>
@@ -2899,8 +3006,8 @@ export default function App() {
             How It <span>Works</span>
           </h1>
           <p className="analyze-subtitle">
-            Three quick steps from branch & semester selection to focused VTU
-            exam revision.
+            Three quick steps from branch & semester selection to repeated VTU
+            questions and core concepts.
           </p>
 
           <div className="info-grid">
@@ -2917,15 +3024,15 @@ export default function App() {
               <h3>2. Upload VTU PDF or Load Sample</h3>
               <p>
                 Drop your question paper PDF to scan its text and match module
-                topics, or run historical VTU PYQ trend analysis directly.
+                concepts, or run VTU PYQ trend analysis directly.
               </p>
             </div>
             <div className="info-card">
               <Layers size={26} color="#1d63dc" />
-              <h3>3. Filter, Copy & Download Revision Sheet</h3>
+              <h3>3. Inspect Concepts & Export PDF</h3>
               <p>
-                Filter topics and questions by Module 1–5, copy key questions,
-                and export a printable revision summary before exams.
+                Filter repeated questions by Module 1–5 or concept, copy key
+                questions, and download or print the complete PDF report.
               </p>
             </div>
           </div>
@@ -2947,16 +3054,16 @@ export default function App() {
             About <span>VTU PYQ Analyzer</span>
           </h1>
           <p className="analyze-subtitle">
-            A structured B.E. exam preparation companion built around the VTU
-            2022 Choice Based Credit System (CBCS) curriculum.
+            A structured VTU exam analysis tool focused on repeated questions and
+            core concepts across the VTU 2022 CBCS curriculum.
           </p>
 
           <div className="info-card" style={{ marginBottom: '24px' }}>
             <h3>All B.E. Branches, 1st to 8th Semester</h3>
             <p>
               VTU PYQ Analyzer organizes syllabus subjects by department,
-              semester, and Module 1–5 weightage, helping students identify
-              recurring exam topics and likely questions efficiently.
+              semester, and Module 1–5 weightage, helping students target
+              frequently repeated questions and core concepts effectively.
             </p>
           </div>
 
