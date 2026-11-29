@@ -588,10 +588,6 @@ function saveActiveTab(tabName) {
   }
 }
 
-/**
- * Generates a valid multi-page binary PDF document containing the full repeated
- * questions and concept weightage breakdown without external dependencies.
- */
 function sanitizePdfText(str) {
   return String(str || '')
     .replace(/[^\x20-\x7E]/g, '-')
@@ -667,8 +663,6 @@ function buildRepeatedQuestionsPdfBlob(report) {
     pagesLines.push(currentLines);
   }
 
-  // Build PDF object tree
-  // Obj 1: Catalog, Obj 2: Pages, Obj 3: Helvetica, Obj 4: Helvetica-Bold
   const objects = [];
   const totalPages = pagesLines.length;
   const pageObjStart = 5;
@@ -1410,6 +1404,143 @@ export default function App() {
   return (
     <div className="page-wrapper">
       <style>{`
+        /* ===== PREMIUM SUBTLE MOTION SYSTEM ===== */
+        :root {
+          --ease-premium: cubic-bezier(0.22, 1, 0.36, 1);
+          --ease-spring: cubic-bezier(0.34, 1.36, 0.64, 1);
+        }
+
+        @keyframes fadeUpGlide {
+          0% {
+            opacity: 0;
+            transform: translateY(14px);
+          }
+          100% {
+            opacity: 1;
+            transform: translateY(0);
+          }
+        }
+
+        @keyframes softScaleIn {
+          0% {
+            opacity: 0;
+            transform: scale(0.97) translateY(8px);
+          }
+          100% {
+            opacity: 1;
+            transform: scale(1) translateY(0);
+          }
+        }
+
+        @keyframes barGrowX {
+          0% {
+            transform: scaleX(0);
+          }
+          100% {
+            transform: scaleX(1);
+          }
+        }
+
+        @keyframes svgBarRise {
+          0% {
+            opacity: 0.35;
+            transform: translateY(10px);
+          }
+          100% {
+            opacity: 1;
+            transform: translateY(0);
+          }
+        }
+
+        @keyframes gentleFloat {
+          0%, 100% {
+            transform: translateY(0px);
+          }
+          50% {
+            transform: translateY(-5px);
+          }
+        }
+
+        .anim-view-enter {
+          animation: fadeUpGlide 0.42s var(--ease-premium) both;
+        }
+
+        .anim-card-stagger {
+          animation: softScaleIn 0.44s var(--ease-premium) both;
+        }
+
+        .anim-float-subtle {
+          animation: gentleFloat 4.8s ease-in-out infinite;
+        }
+
+        .progress-fill {
+          transform-origin: left center;
+          animation: barGrowX 0.75s var(--ease-premium) both;
+          transition: width 0.45s var(--ease-premium);
+        }
+
+        .svg-bar-animated {
+          transform-box: fill-box;
+          transform-origin: bottom center;
+          animation: svgBarRise 0.6s var(--ease-premium) both;
+          transition: opacity 0.2s ease, filter 0.2s ease;
+        }
+
+        .svg-bar-animated:hover {
+          filter: brightness(1.08);
+        }
+
+        .form-card,
+        .info-card,
+        .report-card,
+        .practice-card {
+          transition: transform 0.25s var(--ease-premium), box-shadow 0.25s var(--ease-premium), border-color 0.25s ease;
+        }
+
+        .form-card:hover,
+        .info-card:hover {
+          transform: translateY(-3px);
+          box-shadow: 0 14px 30px rgba(29, 99, 220, 0.08);
+        }
+
+        .practice-item {
+          transition: transform 0.22s var(--ease-premium), background-color 0.2s ease, border-color 0.2s ease;
+        }
+
+        .practice-item:hover {
+          transform: translateX(3px);
+        }
+
+        .btn-primary,
+        .btn-secondary,
+        .btn-navy {
+          transition: transform 0.2s var(--ease-spring), box-shadow 0.22s var(--ease-premium), background-color 0.2s ease, border-color 0.2s ease;
+        }
+
+        .btn-primary:hover:not(:disabled),
+        .btn-secondary:hover:not(:disabled),
+        .btn-navy:hover:not(:disabled) {
+          transform: translateY(-1.5px);
+        }
+
+        .btn-primary:active:not(:disabled),
+        .btn-secondary:active:not(:disabled),
+        .btn-navy:active:not(:disabled) {
+          transform: translateY(0) scale(0.985);
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+          .anim-view-enter,
+          .anim-card-stagger,
+          .anim-float-subtle,
+          .progress-fill,
+          .svg-bar-animated {
+            animation: none !important;
+            transition: none !important;
+          }
+        }
+
+        /* ===== PRINT & COMPONENT STYLES ===== */
         .print-full-report {
           display: none;
         }
@@ -1451,16 +1582,18 @@ export default function App() {
           padding: 6px 12px;
           border-radius: 999px;
           cursor: pointer;
-          transition: all 0.15s ease;
+          transition: transform 0.18s var(--ease-spring), background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
         }
         .filter-pill:hover {
           border-color: #2563eb;
           color: #1d63dc;
+          transform: translateY(-1px);
         }
         .filter-pill.active {
           background: #1d63dc;
           border-color: #1d63dc;
           color: #ffffff;
+          box-shadow: 0 4px 12px rgba(29, 99, 220, 0.22);
         }
         .module-badge {
           display: inline-flex;
@@ -1507,12 +1640,13 @@ export default function App() {
           padding: 5px 10px;
           border-radius: 8px;
           cursor: pointer;
-          transition: all 0.15s ease;
+          transition: transform 0.18s var(--ease-spring), border-color 0.2s ease, color 0.2s ease, background-color 0.2s ease;
         }
         .copy-q-btn:hover {
           border-color: #2563eb;
           color: #1d63dc;
           background: #eff6ff;
+          transform: translateY(-1px);
         }
         .subject-preview-pill {
           margin-top: 8px;
@@ -1525,6 +1659,7 @@ export default function App() {
           font-weight: 600;
           line-height: 1.4;
           word-break: break-word;
+          animation: softScaleIn 0.28s var(--ease-premium) both;
         }
       `}</style>
 
@@ -1765,6 +1900,7 @@ export default function App() {
             .auth-message {
               padding: 11px 13px; border-radius: 10px; font-size: .82rem;
               line-height: 1.5; margin: 0 0 14px;
+              animation: softScaleIn 0.25s var(--ease-premium) both;
             }
             .auth-message.success {
               color: #14532d; background: #f0fdf4; border: 1px solid #bbf7d0;
@@ -1797,10 +1933,10 @@ export default function App() {
             }
           `}</style>
 
-          <main className="auth-page">
+          <main key={`auth-${activeTab}`} className="auth-page anim-view-enter">
             <section className="auth-visual">
               <div>
-                <div className="auth-brand-mark">
+                <div className="auth-brand-mark anim-float-subtle">
                   <GraduationCap size={34} color="#ffffff" />
                 </div>
                 <div style={{ color: '#bfdbfe', fontWeight: 700, letterSpacing: '1.8px', fontSize: '.78rem', marginBottom: '14px' }}>
@@ -2025,8 +2161,9 @@ export default function App() {
 
       {/* ================= PROFILE / MY ACCOUNT VIEW ================= */}
       {activeTab === 'profile' && isAuthenticated && (
-        <main className="analyze-container">
+        <main key="tab-profile" className="analyze-container anim-view-enter">
           <div
+            className="anim-float-subtle"
             style={{
               width: '72px',
               height: '72px',
@@ -2049,7 +2186,7 @@ export default function App() {
           </p>
 
           <section
-            className="report-card"
+            className="report-card anim-card-stagger"
             style={{
               maxWidth: '580px',
               margin: '0 auto',
@@ -2172,7 +2309,7 @@ export default function App() {
 
       {/* ================= HOME VIEW ================= */}
       {activeTab === 'home' && (
-        <>
+        <div key="tab-home" className="anim-view-enter">
           <main className="hero-container">
             <div>
               <h1 className="hero-title">
@@ -2202,17 +2339,17 @@ export default function App() {
               </div>
             </div>
 
-            <div className="laptop-wrapper">
+            <div className="laptop-wrapper anim-float-subtle">
               <div className="laptop-screen">
                 <div className="chart-box">
                   <div className="chart-title">Repeated Trends</div>
                   <div className="bars-container">
-                    <div className="bar" style={{ height: '35%' }}></div>
-                    <div className="bar" style={{ height: '48%' }}></div>
-                    <div className="bar" style={{ height: '62%' }}></div>
-                    <div className="bar" style={{ height: '55%' }}></div>
-                    <div className="bar" style={{ height: '80%' }}></div>
-                    <div className="bar" style={{ height: '95%' }}></div>
+                    <div className="bar" style={{ height: '35%', animationDelay: '0.08s' }}></div>
+                    <div className="bar" style={{ height: '48%', animationDelay: '0.16s' }}></div>
+                    <div className="bar" style={{ height: '62%', animationDelay: '0.24s' }}></div>
+                    <div className="bar" style={{ height: '55%', animationDelay: '0.32s' }}></div>
+                    <div className="bar" style={{ height: '80%', animationDelay: '0.40s' }}></div>
+                    <div className="bar" style={{ height: '95%', animationDelay: '0.48s' }}></div>
                   </div>
                 </div>
 
@@ -2253,7 +2390,7 @@ export default function App() {
             </div>
           </main>
 
-          <section className="stats-bar">
+          <section className="stats-bar anim-card-stagger" style={{ animationDelay: '0.12s' }}>
             <button
               type="button"
               className="stat-item"
@@ -2294,16 +2431,16 @@ export default function App() {
               </div>
             </button>
           </section>
-        </>
+        </div>
       )}
 
       {/* ================= ANALYZE PAPER VIEW ================= */}
       {activeTab === 'analyze' && (
-        <main className="analyze-container">
+        <main key="tab-analyze" className="analyze-container anim-view-enter">
           <CloudUpload
             size={44}
             strokeWidth={2.2}
-            className="cloud-header-icon"
+            className="cloud-header-icon anim-float-subtle"
           />
           <h1 className="analyze-title">
             Analyze Your <span>Question Paper</span>
@@ -2317,7 +2454,7 @@ export default function App() {
             className="form-grid-top"
             style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(235px, 1fr))' }}
           >
-            <div className="form-card">
+            <div className="form-card anim-card-stagger" style={{ animationDelay: '0.04s' }}>
               <div className="card-header">
                 <div className="card-header-left">
                   <Building2 size={20} className="card-icon" />
@@ -2339,7 +2476,7 @@ export default function App() {
               </select>
             </div>
 
-            <div className="form-card">
+            <div className="form-card anim-card-stagger" style={{ animationDelay: '0.08s' }}>
               <div className="card-header">
                 <div className="card-header-left">
                   <Layers size={20} className="card-icon" />
@@ -2359,7 +2496,7 @@ export default function App() {
               </select>
             </div>
 
-            <div className="form-card">
+            <div className="form-card anim-card-stagger" style={{ animationDelay: '0.12s' }}>
               <div className="card-header">
                 <div className="card-header-left">
                   <GraduationCap size={20} className="card-icon" />
@@ -2380,7 +2517,7 @@ export default function App() {
               </select>
             </div>
 
-            <div className="form-card">
+            <div className="form-card anim-card-stagger" style={{ animationDelay: '0.16s' }}>
               <div className="card-header">
                 <div className="card-header-left">
                   <BookOpen size={20} className="card-icon" />
@@ -2419,7 +2556,7 @@ export default function App() {
           </div>
 
           <div className="form-grid-upload">
-            <div className="form-card">
+            <div className="form-card anim-card-stagger" style={{ animationDelay: '0.2s' }}>
               <div className="card-header">
                 <div className="card-header-left">
                   <Upload size={20} className="card-icon" />
@@ -2453,7 +2590,7 @@ export default function App() {
             </div>
           </div>
 
-          <div className="action-row">
+          <div className="action-row anim-card-stagger" style={{ animationDelay: '0.24s' }}>
             <button
               type="button"
               className="btn-primary"
@@ -2488,8 +2625,8 @@ export default function App() {
 
       {/* ================= ANALYSIS RESULTS PAGE ================= */}
       {activeTab === 'results' && reportData && (
-        <main className="analyze-container">
-          <CloudUpload size={40} strokeWidth={2.2} className="cloud-header-icon no-print" />
+        <main key="tab-results" className="analyze-container anim-view-enter">
+          <CloudUpload size={40} strokeWidth={2.2} className="cloud-header-icon no-print anim-float-subtle" />
           <h1 className="analyze-title">
             Question Paper <span>Results</span>
           </h1>
@@ -2497,7 +2634,7 @@ export default function App() {
             Repeated questions, core concepts, and module-wise weightage for your VTU paper.
           </p>
 
-          <section className="report-card" style={{ marginBottom: '22px' }}>
+          <section className="report-card anim-card-stagger" style={{ marginBottom: '22px' }}>
             <div className="report-header" style={{ alignItems: 'flex-start', gap: '12px' }}>
               <div>
                 <h3>{reportData.subject}</h3>
@@ -2565,7 +2702,7 @@ export default function App() {
           {/* SCREEN VIEW */}
           <div className="screen-only-report">
             {resultSection === 'analysis' && (
-              <section className="report-card">
+              <section key={`section-analysis-${topicModuleFilter}`} className="report-card anim-card-stagger">
                 <div className="report-header">
                   <div>
                     <h3>{reportData.subject} — Module 1 to 5 Concept Breakdown</h3>
@@ -2601,8 +2738,12 @@ export default function App() {
                   }}
                 >
                   <div>
-                    {filteredTopics.map((item) => (
-                      <div key={item.topic} className="topic-row">
+                    {filteredTopics.map((item, idx) => (
+                      <div
+                        key={item.topic}
+                        className="topic-row anim-card-stagger"
+                        style={{ animationDelay: `${idx * 0.06}s` }}
+                      >
                         <div style={{ marginBottom: '6px' }}>
                           <span className="module-badge">{item.module}</span>
                           <span className="marks-badge">{item.marks}</span>
@@ -2612,7 +2753,10 @@ export default function App() {
                           <span>{item.weight}% weightage ({item.repeated})</span>
                         </div>
                         <div className="progress-track">
-                          <div className="progress-fill" style={{ width: `${item.weight}%` }}></div>
+                          <div
+                            className="progress-fill"
+                            style={{ width: `${item.weight}%`, animationDelay: `${0.12 + idx * 0.06}s` }}
+                          ></div>
                         </div>
                       </div>
                     ))}
@@ -2656,7 +2800,11 @@ export default function App() {
                         const y = 190 - barHeight;
                         const shortMod = item.module.replace('Module ', 'M');
                         return (
-                          <g key={item.topic}>
+                          <g
+                            key={item.topic}
+                            className="svg-bar-animated"
+                            style={{ animationDelay: `${0.14 + index * 0.07}s` }}
+                          >
                             <rect
                               x={x}
                               y={y}
@@ -2704,7 +2852,6 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* When a specific module is filtered, also show that module's repeated questions right below */}
                 {topicModuleFilter !== 'ALL' && relatedModuleQuestions.length > 0 && (
                   <div style={{ marginTop: '24px', borderTop: '1px solid #e2e8f0', paddingTop: '18px' }}>
                     <h4 style={{ margin: '0 0 12px', color: '#12345a', fontSize: '0.98rem' }}>
@@ -2712,7 +2859,11 @@ export default function App() {
                     </h4>
                     <div className="practice-list">
                       {relatedModuleQuestions.map((qItem, idx) => (
-                        <div key={idx} className="practice-item" style={{ gap: '14px' }}>
+                        <div
+                          key={idx}
+                          className="practice-item anim-card-stagger"
+                          style={{ gap: '14px', animationDelay: `${idx * 0.06}s` }}
+                        >
                           <div style={{ flex: 1 }}>
                             <div style={{ marginBottom: '6px' }}>
                               <span className="module-badge">{qItem.module}</span>
@@ -2757,7 +2908,7 @@ export default function App() {
             )}
 
             {resultSection === 'repeated' && (
-              <section className="practice-card">
+              <section key={`section-repeated-${questionModuleFilter}`} className="practice-card anim-card-stagger">
                 <div className="practice-header">
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                     <HelpCircle size={20} color="#1d63dc" />
@@ -2824,7 +2975,11 @@ export default function App() {
                     </p>
                   ) : (
                     filteredQuestions.map((qItem, idx) => (
-                      <div key={idx} className="practice-item" style={{ gap: '14px' }}>
+                      <div
+                        key={idx}
+                        className="practice-item anim-card-stagger"
+                        style={{ gap: '14px', animationDelay: `${Math.min(idx * 0.045, 0.35)}s` }}
+                      >
                         <div style={{ flex: 1 }}>
                           <div style={{ marginBottom: '6px' }}>
                             <span className="module-badge">{qItem.module}</span>
@@ -2942,7 +3097,7 @@ export default function App() {
       )}
 
       {activeTab === 'results' && !reportData && (
-        <main className="analyze-container">
+        <main className="analyze-container anim-view-enter">
           <h1 className="analyze-title">No <span>Results Yet</span></h1>
           <p className="analyze-subtitle">Analyze a question paper first to view its results.</p>
           <button type="button" className="btn-primary" onClick={() => goToTab('analyze')}>
@@ -2953,7 +3108,7 @@ export default function App() {
 
       {/* ================= FEATURES VIEW ================= */}
       {activeTab === 'features' && (
-        <main className="analyze-container">
+        <main key="tab-features" className="analyze-container anim-view-enter">
           <h1 className="analyze-title">
             Platform <span>Features</span>
           </h1>
@@ -2963,7 +3118,7 @@ export default function App() {
           </p>
 
           <div className="info-grid">
-            <div className="info-card">
+            <div className="info-card anim-card-stagger" style={{ animationDelay: '0.05s' }}>
               <Building2 size={26} color="#1d63dc" />
               <h3>Branch & Semester Filtering</h3>
               <p>
@@ -2971,7 +3126,7 @@ export default function App() {
                 load exact VTU 2022 scheme subject codes and titles.
               </p>
             </div>
-            <div className="info-card">
+            <div className="info-card anim-card-stagger" style={{ animationDelay: '0.12s' }}>
               <BarChart2 size={26} color="#1d63dc" />
               <h3>Repeated Questions & Concepts</h3>
               <p>
@@ -2979,7 +3134,7 @@ export default function App() {
                 concepts, and keyword extraction from uploaded VTU PDFs.
               </p>
             </div>
-            <div className="info-card">
+            <div className="info-card anim-card-stagger" style={{ animationDelay: '0.19s' }}>
               <CheckCircle2 size={26} color="#1d63dc" />
               <h3>Search, Copy & PDF Export</h3>
               <p>
@@ -3001,7 +3156,7 @@ export default function App() {
 
       {/* ================= HOW IT WORKS VIEW ================= */}
       {activeTab === 'how-it-works' && (
-        <main className="analyze-container">
+        <main key="tab-how" className="analyze-container anim-view-enter">
           <h1 className="analyze-title">
             How It <span>Works</span>
           </h1>
@@ -3011,7 +3166,7 @@ export default function App() {
           </p>
 
           <div className="info-grid">
-            <div className="info-card">
+            <div className="info-card anim-card-stagger" style={{ animationDelay: '0.05s' }}>
               <Building2 size={26} color="#1d63dc" />
               <h3>1. Select B.E. Department & Semester</h3>
               <p>
@@ -3019,7 +3174,7 @@ export default function App() {
                 8th); the subject list updates instantly.
               </p>
             </div>
-            <div className="info-card">
+            <div className="info-card anim-card-stagger" style={{ animationDelay: '0.12s' }}>
               <Upload size={26} color="#1d63dc" />
               <h3>2. Upload VTU PDF or Load Sample</h3>
               <p>
@@ -3027,7 +3182,7 @@ export default function App() {
                 concepts, or run VTU PYQ trend analysis directly.
               </p>
             </div>
-            <div className="info-card">
+            <div className="info-card anim-card-stagger" style={{ animationDelay: '0.19s' }}>
               <Layers size={26} color="#1d63dc" />
               <h3>3. Inspect Concepts & Export PDF</h3>
               <p>
@@ -3049,7 +3204,7 @@ export default function App() {
 
       {/* ================= ABOUT VIEW ================= */}
       {activeTab === 'about' && (
-        <main className="analyze-container">
+        <main key="tab-about" className="analyze-container anim-view-enter">
           <h1 className="analyze-title">
             About <span>VTU PYQ Analyzer</span>
           </h1>
@@ -3058,7 +3213,7 @@ export default function App() {
             core concepts across the VTU 2022 CBCS curriculum.
           </p>
 
-          <div className="info-card" style={{ marginBottom: '24px' }}>
+          <div className="info-card anim-card-stagger" style={{ marginBottom: '24px' }}>
             <h3>All B.E. Branches, 1st to 8th Semester</h3>
             <p>
               VTU PYQ Analyzer organizes syllabus subjects by department,
