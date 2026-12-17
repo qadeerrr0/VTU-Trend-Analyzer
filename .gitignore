@@ -22,3 +22,9 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+backend/venv/
+backend/__pycache__/
+backend/vtu_pyq.db
+backend/uploads/*.pdf
+.env
+backend/.env

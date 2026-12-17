@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   GraduationCap,
   ArrowRight,
@@ -35,10 +35,13 @@ import {
   Copy,
   Download,
   Printer,
-  Filter
+  Filter,
+  Sun,
+  Moon
 } from 'lucide-react';
 import './index.css';
 import './animations.css';
+import StudyStudio from './studio/StudyStudio';
 
 const API_BASE_URL = '';
 
@@ -503,7 +506,7 @@ const SEMESTERS = [
 const USERS_STORAGE_KEY = 'vtu_pyq_registered_users_v2';
 const SESSION_STORAGE_KEY = 'vtu_pyq_current_session_v2';
 const ACTIVE_TAB_STORAGE_KEY = 'vtu_pyq_active_tab';
-const RESTORABLE_TABS = ['home', 'analyze', 'features', 'how-it-works', 'about', 'profile'];
+const RESTORABLE_TABS = ['home', 'analyze', 'studio', 'features', 'how-it-works', 'about', 'profile'];
 
 function hashDemoPassword(email, password) {
   const input = `${email.trim().toLowerCase()}::${password}::vtu_pyq_salt_2026`;
@@ -718,230 +721,55 @@ function buildRepeatedQuestionsPdfBlob(report) {
   return new Blob([pdf], { type: 'application/pdf' });
 }
 
-async function extractTextFromPdfFile(file) {
-  if (!file || file.isSample || typeof file.arrayBuffer !== 'function') {
-    return { extractedText: '', extractedQuestions: [], pageEstimate: 0 };
-  }
-
-  try {
-    const buffer = await file.arrayBuffer();
-    const bytes = new Uint8Array(buffer);
-    const rawLatin = new TextDecoder('latin1').decode(bytes);
-    const pageMatches = rawLatin.match(/\/Type\s*\/Page\b/g);
-    const pageEstimate = pageMatches ? pageMatches.length : 1;
-
-    const chunks = [];
-    const literalRegex = /\(([^()\\]{3,160})\)\s*(?:Tj|'|")/g;
-    let match;
-    while ((match = literalRegex.exec(rawLatin)) !== null) {
-      const cleaned = match[1].replace(/[^\x20-\x7E]/g, ' ').replace(/\s+/g, ' ').trim();
-      if (cleaned.length >= 3 && /[A-Za-z]{2,}/.test(cleaned)) {
-        chunks.push(cleaned);
-      }
-      if (chunks.length > 500) break;
-    }
-
-    if (typeof DecompressionStream !== 'undefined') {
-      const streamRegex = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
-      let streamMatch;
-      let streamCount = 0;
-      while ((streamMatch = streamRegex.exec(rawLatin)) !== null && streamCount < 18) {
-        streamCount += 1;
-        const streamBody = streamMatch[1];
-        const streamBytes = new Uint8Array(streamBody.length);
-        for (let i = 0; i < streamBody.length; i += 1) {
-          streamBytes[i] = streamBody.charCodeAt(i) & 0xff;
-        }
-        try {
-          const ds = new DecompressionStream('deflate');
-          const writer = ds.writable.getWriter();
-          writer.write(streamBytes);
-          writer.close();
-          const decompressedBuf = await new Response(ds.readable).arrayBuffer();
-          const textBlock = new TextDecoder('latin1').decode(decompressedBuf);
-
-          const innerLiterals = /\(([^()\\]{3,160})\)/g;
-          let innerMatch;
-          while ((innerMatch = innerLiterals.exec(textBlock)) !== null) {
-            const clean = innerMatch[1].replace(/[^\x20-\x7E]/g, ' ').replace(/\s+/g, ' ').trim();
-            if (clean.length >= 3 && /[A-Za-z]{2,}/.test(clean)) {
-              chunks.push(clean);
-            }
-          }
-        } catch {
-          // Skip non-deflate streams
-        }
-      }
-    }
-
-    const combined = chunks.join(' ').replace(/\s+/g, ' ').trim();
-
-    const questionCandidates = [];
-    const qPattern = /(?:Q\.?\s*\d+[a-c]?|\b[1-9][0]?\s*[a-c]\b)[.)\s]+([A-Z][^?.!]{18,180}[?.])/g;
-    let qMatch;
-    while ((qMatch = qPattern.exec(combined)) !== null && questionCandidates.length < 5) {
-      const qText = qMatch[1].trim();
-      if (!questionCandidates.includes(qText)) {
-        questionCandidates.push(qText);
-      }
-    }
-
-    return {
-      extractedText: combined,
-      extractedQuestions: questionCandidates,
-      pageEstimate
-    };
-  } catch {
-    return { extractedText: '', extractedQuestions: [], pageEstimate: 0 };
-  }
-}
-
-function buildSubjectAnalysis(department, semester, subject, pdfExtraction = null) {
-  const lower = subject.toLowerCase();
-  const pdfLower = (pdfExtraction?.extractedText || '').toLowerCase();
-  const hasRealPdfText = pdfLower.length > 40;
-
-  let baseResult;
-
-  if (lower.includes('mathematics') || lower.includes('discrete') || lower.includes('linear algebra')) {
-    baseResult = {
-      topics: [
-        { module: 'Module 1', topic: 'Eigenvalues, Eigenvectors & Matrix Diagonalization', marks: '16–20 Marks', weight: 92, repeated: '6 of last 7 exams', keywords: ['eigen', 'matrix', 'diagonal', 'cayley'] },
-        { module: 'Module 2', topic: 'Partial Derivatives, Jacobian & Taylor Series', marks: '14–16 Marks', weight: 88, repeated: '6 of last 7 exams', keywords: ['jacobian', 'taylor', 'partial', 'maxima'] },
-        { module: 'Module 3', topic: 'Higher-Order Linear Differential Equations', marks: '14–16 Marks', weight: 85, repeated: '5 of last 7 exams', keywords: ['differential', 'cauchy', 'legendre', 'variation'] },
-        { module: 'Module 4', topic: 'Numerical Methods (Newton-Raphson, Runge-Kutta, Simpson)', marks: '16–20 Marks', weight: 84, repeated: '6 of last 7 exams', keywords: ['runge', 'newton', 'simpson', 'euler', 'numerical'] },
-        { module: 'Module 5', topic: 'Probability Distributions & Statistical Inference', marks: '14–16 Marks', weight: 79, repeated: '5 of last 7 exams', keywords: ['poisson', 'normal', 'probability', 'distribution', 'hypothesis'] }
-      ],
-      questions: [
-        { question: 'Find eigenvalues and corresponding eigenvectors of a 3x3 matrix and reduce to diagonal form.', concept: 'Characteristic equation, algebraic & geometric multiplicity', module: 'Module 1', marks: '8–10 Marks', askedCount: 6, years: '2021, 2022, 2023, 2024, 2025' },
-        { question: 'Verify Cayley-Hamilton theorem and use it to compute A^-1 and A^4.', concept: 'Matrix polynomial & inverse via characteristic polynomial', module: 'Module 1', marks: '8 Marks', askedCount: 5, years: '2021, 2023, 2024, 2025' },
-        { question: 'Evaluate Jacobian of implicit/composite functions and test functional dependence.', concept: 'Partial derivatives & Jacobian determinant condition', module: 'Module 2', marks: '8 Marks', askedCount: 5, years: '2021, 2023, 2024, 2025' },
-        { question: 'Expand f(x, y) using Taylor series in two variables around a given point.', concept: 'Higher-order partial derivatives & series expansion', module: 'Module 2', marks: '6–8 Marks', askedCount: 4, years: '2022, 2023, 2025' },
-        { question: 'Solve higher-order linear differential equation with constant coefficients using method of variation of parameters.', concept: 'Complementary function (CF) & particular integral (PI)', module: 'Module 3', marks: '8–10 Marks', askedCount: 5, years: '2021, 2022, 2024, 2025' },
-        { question: 'Reduce Cauchy-Euler linear differential equation to constant coefficient form and solve.', concept: 'Substitution x = e^t & operator transformation', module: 'Module 3', marks: '8 Marks', askedCount: 4, years: '2022, 2023, 2024' },
-        { question: 'Solve dy/dx using Runge-Kutta 4th order method and Predictor-Corrector formula.', concept: 'Weighted slope stages (k1–k4) & Milne/Adams refinement', module: 'Module 4', marks: '8–10 Marks', askedCount: 5, years: '2022, 2023, 2024, 2025' },
-        { question: 'Find real root of f(x) = 0 using Newton-Raphson method correct to 4 decimal places.', concept: 'Iterative tangent formula & convergence criteria', module: 'Module 4', marks: '6–8 Marks', askedCount: 5, years: '2021, 2022, 2023, 2025' },
-        { question: 'Fit a Poisson / Normal distribution to given frequency data and test goodness of fit.', concept: 'Mean parameter estimation & expected frequencies', module: 'Module 5', marks: '8 Marks', askedCount: 4, years: '2022, 2023, 2025' },
-        { question: 'Explain Bayes theorem with a real-world conditional probability problem.', concept: 'Prior, likelihood & posterior probability update', module: 'Module 5', marks: '6–8 Marks', askedCount: 4, years: '2021, 2024, 2025' }
-      ]
-    };
-  } else if (lower.includes('programming using c') || lower.includes('python') || lower.includes('data structures') || lower.includes('java') || lower.includes('algorithms')) {
-    baseResult = {
-      topics: [
-        { module: 'Module 1', topic: 'Pointers, Dynamic Memory & Asymptotic Complexity (Big-O)', marks: '14–18 Marks', weight: 91, repeated: '7 of last 7 exams', keywords: ['pointer', 'malloc', 'complexity', 'asymptotic', 'recursion'] },
-        { module: 'Module 2', topic: 'Stacks, Queues, Linked Lists & Expression Conversion', marks: '16–20 Marks', weight: 88, repeated: '6 of last 7 exams', keywords: ['stack', 'queue', 'linked list', 'postfix', 'infix'] },
-        { module: 'Module 3', topic: 'Trees (BST, AVL, B-Trees) & Heap Traversals', marks: '16–20 Marks', weight: 93, repeated: '6 of last 7 exams', keywords: ['tree', 'bst', 'avl', 'traversal', 'heap'] },
-        { module: 'Module 4', topic: 'Graph Traversals (BFS/DFS), Dijkstra & MST Algorithms', marks: '14–18 Marks', weight: 85, repeated: '5 of last 7 exams', keywords: ['graph', 'dijkstra', 'kruskal', 'prim', 'bfs', 'dfs'] },
-        { module: 'Module 5', topic: 'Dynamic Programming, Greedy, Backtracking & Hashing', marks: '14–16 Marks', weight: 82, repeated: '5 of last 7 exams', keywords: ['dynamic', 'greedy', 'backtracking', 'hashing', 'knapsack'] }
-      ],
-      questions: [
-        { question: 'Explain time and space complexity cases (Best, Average, Worst) with recurrence relation solving.', concept: 'Master theorem, substitution & recurrence tree', module: 'Module 1', marks: '6–8 Marks', askedCount: 5, years: '2021, 2022, 2023, 2025' },
-        { question: 'Demonstrate pointer arithmetic, dynamic allocation (malloc/calloc/realloc), and pass-by-reference.', concept: 'Heap memory management & pointer dereferencing', module: 'Module 1', marks: '8 Marks', askedCount: 4, years: '2021, 2023, 2024' },
-        { question: 'Convert an infix expression to postfix using stack and evaluate the postfix expression step-by-step.', concept: 'Operator precedence, associativity & LIFO stack trace', module: 'Module 2', marks: '8 Marks', askedCount: 6, years: '2021, 2022, 2023, 2024, 2025' },
-        { question: 'Implement circular queue or doubly linked list insertion and deletion operations.', concept: 'Modular pointer rewiring & boundary condition handling', module: 'Module 2', marks: '8–10 Marks', askedCount: 5, years: '2021, 2022, 2024, 2025' },
-        { question: 'Write an algorithm/program for Binary Search Tree insertion, deletion, and Inorder/Preorder/Postorder traversals.', concept: 'Ordering invariant, 3-case deletion & recursive traversal', module: 'Module 3', marks: '8–10 Marks', askedCount: 6, years: '2021, 2022, 2023, 2024, 2025' },
-        { question: 'Explain AVL tree rotations (LL, RR, LR, RL) with balance factor updates on insertion.', concept: 'Height balance invariant & single/double rotations', module: 'Module 3', marks: '8 Marks', askedCount: 5, years: '2022, 2023, 2024, 2025' },
-        { question: 'Trace Dijkstra’s shortest path or Kruskal’s MST algorithm on a weighted connected graph.', concept: 'Edge relaxation, greedy selection & cycle detection (DSU)', module: 'Module 4', marks: '8–10 Marks', askedCount: 5, years: '2022, 2023, 2024, 2025' },
-        { question: 'Compare BFS and DFS graph traversals with queue vs stack/recursion trace.', concept: 'Level-order exploration vs depth-first backtracking', module: 'Module 4', marks: '6–8 Marks', askedCount: 4, years: '2021, 2023, 2025' },
-        { question: 'Solve 0/1 Knapsack or Floyd-Warshall all-pairs shortest path using Dynamic Programming.', concept: 'Optimal substructure & overlapping subproblems table', module: 'Module 5', marks: '8–10 Marks', askedCount: 5, years: '2021, 2022, 2024, 2025' },
-        { question: 'Explain collision resolution in hashing using linear probing and separate chaining.', concept: 'Hash function mapping, load factor & clustering', module: 'Module 5', marks: '6–8 Marks', askedCount: 4, years: '2022, 2023, 2025' }
-      ]
-    };
-  } else if (lower.includes('database') || lower.includes('software engineering') || lower.includes('computer networks') || lower.includes('operating systems') || lower.includes('theory of computation')) {
-    baseResult = {
-      topics: [
-        { module: 'Module 1', topic: 'Core Architecture, Automata / ER & OSI Foundations', marks: '14–16 Marks', weight: 87, repeated: '6 of last 7 exams', keywords: ['architecture', 'osi', 'er diagram', 'dfa', 'nfa', 'automata'] },
-        { module: 'Module 2', topic: 'Process Scheduling / Regular Expressions & Grammars (CFG)', marks: '16–18 Marks', weight: 89, repeated: '6 of last 7 exams', keywords: ['scheduling', 'regex', 'grammar', 'cfg', 'subnet', 'ip'] },
-        { module: 'Module 3', topic: 'Normalization (1NF–BCNF) / Pumping Lemma & PDA', marks: '18–20 Marks', weight: 94, repeated: '7 of last 7 exams', keywords: ['normalization', 'bcnf', 'pumping', 'pda', 'deadlock', 'routing'] },
-        { module: 'Module 4', topic: 'Transactions (ACID, 2PL) / Turing Machines & TCP', marks: '16–18 Marks', weight: 86, repeated: '5 of last 7 exams', keywords: ['acid', 'transaction', 'turing', 'paging', 'tcp', 'congestion'] },
-        { module: 'Module 5', topic: 'Indexing, Concurrency / Undecidability & Application Layer', marks: '12–16 Marks', weight: 79, repeated: '5 of last 7 exams', keywords: ['undecidable', 'halting', 'testing', 'dns', 'http', 'indexing'] }
-      ],
-      questions: [
-        { question: 'Construct DFA/NFA for given regular language and convert NFA to DFA using subset construction.', concept: 'State transitions, epsilon-closure & deterministic states', module: 'Module 1', marks: '8–10 Marks', askedCount: 6, years: '2021, 2022, 2023, 2024, 2025' },
-        { question: 'Explain core architectural layers / ER cardinality & constraints with a neat diagram.', concept: 'Abstraction boundaries, entities, keys & relationships', module: 'Module 1', marks: '8 Marks', askedCount: 5, years: '2021, 2023, 2024, 2025' },
-        { question: 'Convert Regular Expression to NFA/CFG or trace CPU/Process scheduling algorithms (FCFS, SJF, RR).', concept: 'Grammar derivations, turnaround & waiting time metrics', module: 'Module 2', marks: '8–10 Marks', askedCount: 6, years: '2021, 2022, 2023, 2024, 2025' },
-        { question: 'Simplify Context-Free Grammar (CFG) by eliminating unit productions, null productions & useless symbols.', concept: 'Language equivalence & normal form simplification', module: 'Module 2', marks: '8 Marks', askedCount: 5, years: '2022, 2023, 2024, 2025' },
-        { question: 'State and apply Pumping Lemma for regular/context-free languages to prove non-regularity.', concept: 'Contradiction proof, decomposition uvw & pumping index', module: 'Module 3', marks: '8–10 Marks', askedCount: 7, years: '2020, 2021, 2022, 2023, 2024, 2025' },
-        { question: 'Design a Pushdown Automaton (PDA) or normalize relations into 1NF, 2NF, 3NF, and BCNF.', concept: 'Stack memory acceptance & functional dependency preservation', module: 'Module 3', marks: '10 Marks', askedCount: 6, years: '2021, 2022, 2023, 2024, 2025' },
-        { question: 'Design a Turing Machine for a given language or explain ACID properties & serializability.', concept: 'Read/write tape head transition & conflict equivalence', module: 'Module 4', marks: '8–10 Marks', askedCount: 5, years: '2021, 2022, 2024, 2025' },
-        { question: 'Explain deadlock prevention/avoidance (Banker’s algorithm) or TCP congestion control phases.', concept: 'Safe state resource allocation & window growth/backoff', module: 'Module 4', marks: '8 Marks', askedCount: 5, years: '2021, 2023, 2024, 2025' },
-        { question: 'Discuss Decidable vs Undecidable languages and the Halting Problem reduction concept.', concept: 'Algorithmic decidability & diagonalization/reduction', module: 'Module 5', marks: '8 Marks', askedCount: 4, years: '2022, 2023, 2025' },
-        { question: 'Explain B+ Tree indexing / Black-box vs White-box testing / DNS & HTTP protocols.', concept: 'Balanced search index & protocol request-response flow', module: 'Module 5', marks: '6–8 Marks', askedCount: 4, years: '2021, 2023, 2025' }
-      ]
-    };
-  } else {
-    const cleanTitle = subject.includes(' - ') ? subject.split(' - ')[1] : subject;
-    baseResult = {
-      topics: [
-        { module: 'Module 1', topic: `${cleanTitle}: Fundamental Laws, Governing Equations & Derivations`, marks: '16–20 Marks', weight: 92, repeated: '6 of last 7 exams', keywords: ['derive', 'law', 'equation', 'principle'] },
-        { module: 'Module 2', topic: 'Core System Architecture & Block / Schematic Analysis', marks: '14–18 Marks', weight: 88, repeated: '6 of last 7 exams', keywords: ['block', 'diagram', 'working', 'circuit'] },
-        { module: 'Module 3', topic: 'Analytical Design & Standard VTU Numerical Problems', marks: '16–20 Marks', weight: 85, repeated: '5 of last 7 exams', keywords: ['calculate', 'determine', 'design', 'find'] },
-        { module: 'Module 4', topic: 'Performance Characteristics, Efficiency & Testing Standards', marks: '14–16 Marks', weight: 80, repeated: '5 of last 7 exams', keywords: ['efficiency', 'characteristics', 'testing', 'performance'] },
-        { module: 'Module 5', topic: `Comparative Methods & Modern Applications (${department.split(' ')[0]})`, marks: '12–16 Marks', weight: 76, repeated: '4 of last 7 exams', keywords: ['compare', 'applications', 'advantages', 'modern'] }
-      ],
-      questions: [
-        { question: `Derive the fundamental governing equation for ${cleanTitle} and state all underlying assumptions clearly.`, concept: 'Mathematical formulation & boundary assumptions', module: 'Module 1', marks: '8–10 Marks', askedCount: 6, years: '2021, 2022, 2023, 2024, 2025' },
-        { question: `State key theorems/principles in Module 1 of ${cleanTitle} with a solved conceptual example.`, concept: 'Core theoretical foundation & physical meaning', module: 'Module 1', marks: '6–8 Marks', askedCount: 4, years: '2021, 2023, 2025' },
-        { question: `Explain the working principle and neat labeled block/schematic diagram of the primary system in ${cleanTitle}.`, concept: 'Signal/material flow & functional blocks', module: 'Module 2', marks: '8 Marks', askedCount: 5, years: '2021, 2023, 2024, 2025' },
-        { question: `Analyze operating modes and state transitions in Module 2 of ${cleanTitle}.`, concept: 'Mode behavior & control/feedback loop', module: 'Module 2', marks: '8 Marks', askedCount: 4, years: '2022, 2024, 2025' },
-        { question: `Solve a standard VTU design/evaluation numerical problem from Module 3 of ${cleanTitle}.`, concept: 'Formula selection, unit consistency & step calculation', module: 'Module 3', marks: '8–10 Marks', askedCount: 5, years: '2022, 2023, 2024, 2025' },
-        { question: `Derive design parameters and trade-offs for a core component in ${cleanTitle}.`, concept: 'Design constraints & parameter sizing', module: 'Module 3', marks: '8 Marks', askedCount: 4, years: '2021, 2023, 2024' },
-        { question: `Plot and explain performance characteristics and efficiency curves in ${cleanTitle}.`, concept: 'Input-output response & loss mechanisms', module: 'Module 4', marks: '8 Marks', askedCount: 5, years: '2021, 2022, 2024, 2025' },
-        { question: `Describe standard testing/calibration procedures and error sources in ${cleanTitle}.`, concept: 'Measurement accuracy & test conditions', module: 'Module 4', marks: '6–8 Marks', askedCount: 4, years: '2022, 2023, 2025' },
-        { question: `Compare conventional vs modern techniques in ${cleanTitle} with advantages, drawbacks, and real-world applications.`, concept: 'Trade-off analysis & industrial use cases', module: 'Module 5', marks: '6–8 Marks', askedCount: 5, years: '2021, 2022, 2024, 2025' },
-        { question: `Discuss emerging trends, scalability challenges, and practical case studies in ${cleanTitle}.`, concept: 'Modern engineering context & limitations', module: 'Module 5', marks: '6–8 Marks', askedCount: 4, years: '2022, 2024, 2025' }
-      ]
-    };
-  }
-
-  const adjustedTopics = baseResult.topics.map((item) => {
-    if (!hasRealPdfText) {
-      return { ...item, pdfMatched: false };
-    }
-    const hits = (item.keywords || []).filter((kw) => pdfLower.includes(kw)).length;
-    const boostedWeight = Math.min(98, item.weight + hits * 3);
-    return {
-      ...item,
-      weight: boostedWeight,
-      pdfMatched: hits > 0,
-      repeated: hits > 0 ? `Detected in uploaded PDF + ${item.repeated}` : item.repeated
-    };
-  });
-
-  const extractedQs = (pdfExtraction?.extractedQuestions || []).map((qText, idx) => ({
-    question: qText,
-    concept: 'Extracted directly from uploaded VTU question paper PDF',
-    module: `Module ${(idx % 5) + 1}`,
-    marks: '8–10 Marks',
-    askedCount: 1,
-    years: 'Uploaded PDF Paper',
-    fromUploadedPdf: true
-  }));
-
-  return {
-    topics: adjustedTopics,
-    questions: [...extractedQs, ...baseResult.questions],
-    hasRealPdfText,
-    pageEstimate: pdfExtraction?.pageEstimate || 0
-  };
-}
-
 export default function App() {
   const [currentUser, setCurrentUser] = useState(() => getSavedSession());
   const isAuthenticated = Boolean(currentUser);
 
   const [activeTab, setActiveTab] = useState(() => getSavedTab(Boolean(getSavedSession())));
+  const [tabHistory, setTabHistory] = useState(() => {
+    try {
+      const saved = sessionStorage.getItem('vtu_pyq_tab_history');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [darkMode, setDarkMode] = useState(() => localStorage.getItem('vtu_nlm_theme') === 'dark');
+
+  useEffect(() => {
+    document.body.style.backgroundColor = darkMode ? '#0b1220' : '#eff6ff';
+    document.body.style.color = darkMode ? '#f1f5f9' : '#0f294a';
+  }, [darkMode]);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem('vtu_pyq_tab_history', JSON.stringify(tabHistory));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [tabHistory]);
+
+  const toggleTheme = () => {
+    setDarkMode((prev) => {
+      const next = !prev;
+      localStorage.setItem('vtu_nlm_theme', next ? 'dark' : 'light');
+      return next;
+    });
+  };
 
   const [department, setDepartment] = useState('');
   const [selectedScheme, setSelectedScheme] = useState('');
   const [semester, setSemester] = useState('');
   const [subject, setSubject] = useState('');
+  const [backendLoading, setBackendLoading] = useState(false);
+  const [backendError, setBackendError] = useState('');
 
   const [selectedFile, setSelectedFile] = useState(null);
+  const [selectedFiles, setSelectedFiles] = useState([]);
   const [isDragging, setIsDragging] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [reportData, setReportData] = useState(null);
-  const [resultSection, setResultSection] = useState('analysis');
+  const [resultSection, setResultSection] = useState('repeated');
 
   const [topicModuleFilter, setTopicModuleFilter] = useState('ALL');
   const [questionModuleFilter, setQuestionModuleFilter] = useState('ALL');
@@ -958,6 +786,9 @@ export default function App() {
     setAuthError('');
     setShowPassword(false);
     setShowConfirmPassword(false);
+    if (mode !== activeTab) {
+      setTabHistory((prev) => [...prev.slice(-24), activeTab]);
+    }
     setActiveTab(mode);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -1214,8 +1045,12 @@ export default function App() {
   const handleLogout = () => {
     saveSession(null);
     saveActiveTab(null);
+    setTabHistory([]);
     setCurrentUser(null);
-    openAuthPage('login', 'You have been logged out safely.');
+    setActiveTab('login');
+    setAuthMessage('You have been logged out safely.');
+    setAuthError('');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const availableSubjects =
@@ -1233,6 +1068,7 @@ export default function App() {
     setSelectedScheme(newScheme);
     setSubject('');
     setSelectedFile(null);
+    setSelectedFiles([]);
     setReportData(null);
   };
 
@@ -1248,43 +1084,69 @@ export default function App() {
       setActiveTab('register');
       return;
     }
+    if (tabName !== activeTab) {
+      setTabHistory((prev) => [...prev.slice(-24), activeTab]);
+    }
     setActiveTab(tabName);
     if (isAuthenticated && RESTORABLE_TABS.includes(tabName)) {
       saveActiveTab(tabName);
     }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: 'instant' });
   };
 
-  const handleFileSelection = (file) => {
-    if (!file) return;
-    setSelectedFile(file);
+  const handleGoBack = () => {
+    if (tabHistory.length === 0) return;
+    const prevTab = tabHistory[tabHistory.length - 1];
+    const nextHistory = tabHistory.slice(0, -1);
+    setTabHistory(nextHistory);
+
+    const publicTabs = ['login', 'register', 'forgot-password'];
+    if (!isAuthenticated && !publicTabs.includes(prevTab)) {
+      setActiveTab('login');
+      return;
+    }
+    setActiveTab(prevTab);
+    if (isAuthenticated && RESTORABLE_TABS.includes(prevTab)) {
+      saveActiveTab(prevTab);
+    }
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  };
+
+  const handleFileSelection = (fileList) => {
+    if (!fileList) return;
+    const incoming = Array.from(fileList).filter((f) =>
+      f.name.toLowerCase().endsWith('.pdf')
+    );
+    if (incoming.length === 0) {
+      setBackendError('Sirf PDF files select karo.');
+      return;
+    }
+    setBackendError('');
+    setSelectedFiles((prev) => {
+      const merged = [...prev, ...incoming].slice(0, 8);
+      if (prev.length + incoming.length > 8) {
+        setBackendError('You can select up to 8 PDF files at a time; the first 8 files were kept.');
+      }
+      setSelectedFile(merged[0] || null);
+      return merged;
+    });
   };
 
   const handleFileInputChange = (e) => {
-    if (e.target.files && e.target.files[0]) {
-      handleFileSelection(e.target.files[0]);
+    if (e.target.files && e.target.files.length > 0) {
+      handleFileSelection(e.target.files);
     }
   };
 
   const handleDrop = (e) => {
     e.preventDefault();
     setIsDragging(false);
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      handleFileSelection(e.dataTransfer.files[0]);
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      handleFileSelection(e.dataTransfer.files);
     }
   };
 
-  const handleUseSamplePaper = () => {
-    const codePart = subject
-      ? subject.split(' - ')[0].replace(/[^a-zA-Z0-9]+/g, '_')
-      : 'VTU_2022';
-    const sampleName = `${codePart}_VTU_PYQ_Archive.pdf`;
-    setSelectedFile({
-      name: sampleName,
-      size: 1480240,
-      isSample: true
-    });
-  };
+  const handleUseSamplePaper = () => {};
 
   const canAnalyze = Boolean(
     department &&
@@ -1292,41 +1154,90 @@ export default function App() {
       semester &&
       subject &&
       availableSubjects.length > 0 &&
+      selectedFiles.length >= 1 &&
+      selectedFiles.length <= 8 &&
       !isAnalyzing
   );
 
   const handleAnalyzeSubmit = async () => {
     if (!canAnalyze) return;
     setIsAnalyzing(true);
+    setBackendLoading(true);
+    setBackendError('');
 
     try {
-      const pdfExtraction = await extractTextFromPdfFile(selectedFile);
-      const analysis = buildSubjectAnalysis(department, semester, subject, pdfExtraction);
-      const codePart = subject.split(' - ')[0].replace(/[^a-zA-Z0-9]+/g, '_');
-      const isUploadedPdf = Boolean(selectedFile && !selectedFile.isSample);
-      const sourceLabel = selectedFile
-        ? selectedFile.name
-        : `${codePart}_VTU_PYQ_Archive.pdf`;
+      const formData = new FormData();
+      selectedFiles.forEach((f) => {
+        formData.append('files', f);
+      });
+      formData.append('department', department);
+      formData.append('scheme', selectedScheme);
+      formData.append('semester', semester);
+      formData.append('subject', subject);
+
+      const res = await fetch('http://127.0.0.1:8000/api/papers/analyze', {
+        method: 'POST',
+        body: formData,
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        const msg =
+          typeof data.detail === 'string'
+            ? data.detail
+            : Array.isArray(data.detail)
+            ? data.detail.map((d) => d.msg).join(', ')
+            : 'Backend se error aaya.';
+        throw new Error(msg);
+      }
+
+      const scannedCount = data.analysis?.total_papers_in_db || selectedFiles.length;
+      const maxAllowed = data.analysis?.max_papers_allowed || 8;
+
+      const backendTopics = (data.analysis?.repeated_topics || []).map((t, idx) => ({
+        module: `Topic ${idx + 1}`,
+        topic: t.topic,
+        marks: `${t.repeat_count}/${scannedCount} Papers`,
+        weight: t.weight,
+        repeated: `Repeated in ${t.repeat_count} of ${scannedCount} paper(s)`,
+      }));
+
+      const backendQuestions = (data.analysis?.repeated_items || []).map((item, idx) => ({
+        question: item.question,
+        concept: `Repeated in ${item.repeat_count} of ${item.total_papers_scanned} scanned paper(s)`,
+        module: `Module ${(idx % 5) + 1}`,
+        marks: `${item.repeat_count}x`,
+        askedCount: item.repeat_count,
+        years: (item.papers || []).join(', '),
+        fromUploadedPdf: true,
+      }));
 
       setReportData({
         scheme: selectedScheme,
         department,
         semester,
         subject,
-        sourceLabel,
-        isUploadedPdf,
-        hasRealPdfText: analysis.hasRealPdfText,
-        pageEstimate: analysis.pageEstimate,
-        topics: analysis.topics,
-        questions: analysis.questions
+        sourceLabel: `${selectedFiles.length} PDF(s) scanned (${scannedCount}/${maxAllowed} limit)`,
+        isUploadedPdf: true,
+        hasRealPdfText: true,
+        pageEstimate: scannedCount,
+        mismatchWarning: data.analysis?.mismatch_warning || '',
+        topics: backendTopics,
+        questions: backendQuestions,
       });
+
       setTopicModuleFilter('ALL');
       setQuestionModuleFilter('ALL');
       setQuestionSearch('');
       setCopiedQuestionIdx(null);
-      setResultSection('analysis');
+      setResultSection('repeated');
       goToTab('results');
+    } catch (err) {
+      setBackendError(
+        err.message || 'Backend connect nahi ho pa raha. Check karo port 8000 chal raha hai ya nahi.'
+      );
     } finally {
+      setBackendLoading(false);
       setIsAnalyzing(false);
     }
   };
@@ -1337,6 +1248,8 @@ export default function App() {
     setSemester('');
     setSubject('');
     setSelectedFile(null);
+    setSelectedFiles([]);
+    setBackendError('');
     setReportData(null);
   };
 
@@ -1403,270 +1316,309 @@ export default function App() {
   };
 
   return (
-    <div className="page-wrapper">
+    <div className={`page-wrapper ${darkMode ? 'app-dark-mode' : ''} ${activeTab === 'studio' ? 'studio-locked-page' : ''} ${activeTab === 'studio' && darkMode ? 'studio-dark-nav' : ''}`}>
       <style>{`
-        /* ===== PREMIUM SUBTLE MOTION SYSTEM ===== */
+        .navbar {
+          gap: 16px;
+        }
+        .navbar .brand,
+        .navbar .nav-btn,
+        .navbar .btn-primary,
+        .navbar .btn-navy,
+        .navbar .btn-secondary,
+        .theme-toggle-btn {
+          white-space: nowrap;
+          flex-shrink: 0;
+        }
+        .navbar .nav-links {
+          gap: 20px;
+          flex-wrap: nowrap;
+        }
+        .theme-toggle-btn {
+          height: 40px;
+          padding: 0 14px;
+          border-radius: 50px;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 7px;
+          font-size: 0.86rem;
+          font-weight: 600;
+          border: 1.5px solid #93c5fd;
+          background: #ffffff;
+          color: #0f294a;
+          cursor: pointer;
+          transition: background 0.18s ease, border-color 0.18s ease, transform 0.16s ease, color 0.18s ease;
+        }
+        .theme-toggle-btn:hover {
+          background: #eff6ff;
+          border-color: #1d63dc;
+          color: #1d63dc;
+          transform: translateY(-1px);
+        }
+        .nav-back-btn {
+          height: 36px;
+          padding: 0 12px;
+          border-radius: 999px;
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          font-size: 0.84rem;
+          font-weight: 650;
+          border: 1.5px solid #cbd5e1;
+          background: #ffffff;
+          color: #0f294a;
+          cursor: pointer;
+          white-space: nowrap;
+          flex-shrink: 0;
+          transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.15s ease;
+        }
+        .nav-back-btn:hover:not(:disabled) {
+          background: #eff6ff;
+          border-color: #1d63dc;
+          color: #1d63dc;
+          transform: translateX(-2px);
+        }
+        .nav-back-btn:disabled {
+          opacity: 0.4;
+          cursor: not-allowed;
+        }
+        .page-wrapper.app-dark-mode .nav-back-btn,
+        .page-wrapper.studio-dark-nav .nav-back-btn {
+          background: #1e293b;
+          border-color: #334155;
+          color: #e2e8f0;
+        }
+        .page-wrapper.app-dark-mode .nav-back-btn:hover:not(:disabled),
+        .page-wrapper.studio-dark-nav .nav-back-btn:hover:not(:disabled) {
+          background: #273449;
+          border-color: #60a5fa;
+          color: #93c5fd;
+        }
+
+        /* ===== Global Dark Mode Across All Pages ===== */
+        .page-wrapper.app-dark-mode {
+          background: linear-gradient(135deg, #0b1220 0%, #0f172a 55%, #111c33 100%) !important;
+          color: #f1f5f9 !important;
+        }
+        .page-wrapper.app-dark-mode .brand,
+        .page-wrapper.app-dark-mode .nav-btn,
+        .page-wrapper.app-dark-mode .hero-title,
+        .page-wrapper.app-dark-mode .analyze-title,
+        .page-wrapper.app-dark-mode .card-header,
+        .page-wrapper.app-dark-mode .info-card h3,
+        .page-wrapper.app-dark-mode .stat-text h4,
+        .page-wrapper.app-dark-mode .report-header h3,
+        .page-wrapper.app-dark-mode .practice-header h3,
+        .page-wrapper.app-dark-mode .practice-q,
+        .page-wrapper.app-dark-mode .topic-meta,
+        .page-wrapper.app-dark-mode .chart-title,
+        .page-wrapper.app-dark-mode .upload-zone p {
+          color: #f1f5f9 !important;
+        }
+        .page-wrapper.app-dark-mode .hero-title span,
+        .page-wrapper.app-dark-mode .analyze-title span,
+        .page-wrapper.app-dark-mode .nav-btn.active,
+        .page-wrapper.app-dark-mode .nav-btn:hover {
+          color: #60a5fa !important;
+        }
+        .page-wrapper.app-dark-mode .nav-btn.active {
+          border-bottom-color: #60a5fa !important;
+        }
+        .page-wrapper.app-dark-mode .hero-subtitle,
+        .page-wrapper.app-dark-mode .analyze-subtitle,
+        .page-wrapper.app-dark-mode .info-card p,
+        .page-wrapper.app-dark-mode .stat-text p,
+        .page-wrapper.app-dark-mode .practice-sub {
+          color: #94a3b8 !important;
+        }
+        .page-wrapper.app-dark-mode .theme-toggle-btn {
+          background: #1e293b;
+          border-color: #334155;
+          color: #facc15;
+        }
+        .page-wrapper.app-dark-mode .theme-toggle-btn:hover {
+          background: #273449;
+          border-color: #60a5fa;
+          color: #fde047;
+        }
+        .page-wrapper.app-dark-mode .btn-navy {
+          background: #1e293b;
+          border: 1px solid #334155;
+          color: #f8fafc;
+        }
+        .page-wrapper.app-dark-mode .btn-navy:hover {
+          background: #273449;
+        }
+        .page-wrapper.app-dark-mode .btn-secondary {
+          background: #1e293b;
+          border-color: #334155;
+          color: #93c5fd;
+        }
+        .page-wrapper.app-dark-mode .btn-secondary:hover {
+          background: #273449;
+          border-color: #60a5fa;
+        }
+        .page-wrapper.app-dark-mode .stats-bar,
+        .page-wrapper.app-dark-mode .form-card,
+        .page-wrapper.app-dark-mode .info-card,
+        .page-wrapper.app-dark-mode .report-card,
+        .page-wrapper.app-dark-mode .practice-card,
+        .page-wrapper.app-dark-mode .laptop-screen {
+          background: #111c30 !important;
+          border-color: #243656 !important;
+          box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35) !important;
+        }
+        .page-wrapper.app-dark-mode .chart-box,
+        .page-wrapper.app-dark-mode .check-item,
+        .page-wrapper.app-dark-mode .upload-zone,
+        .page-wrapper.app-dark-mode .practice-item,
+        .page-wrapper.app-dark-mode .custom-select,
+        .page-wrapper.app-dark-mode .filter-pill,
+        .page-wrapper.app-dark-mode .copy-q-btn {
+          background: #182640 !important;
+          border-color: #2c4166 !important;
+          color: #e2e8f0 !important;
+        }
+        .page-wrapper.app-dark-mode .custom-select option {
+          background: #111c30;
+          color: #f1f5f9;
+        }
+        .page-wrapper.app-dark-mode .stat-item:hover,
+        .page-wrapper.app-dark-mode .check-item:hover {
+          background: #1e293b !important;
+        }
+        .page-wrapper.app-dark-mode .stat-divider {
+          background: #243656 !important;
+        }
+        .page-wrapper.app-dark-mode .report-header {
+          border-bottom-color: #243656 !important;
+        }
+        .page-wrapper.app-dark-mode .report-badge,
+        .page-wrapper.app-dark-mode .module-badge,
+        .page-wrapper.app-dark-mode .freq-pill,
+        .page-wrapper.app-dark-mode .concept-chip,
+        .page-wrapper.app-dark-mode .subject-preview-pill {
+          background: rgba(59, 130, 246, 0.18) !important;
+          border-color: rgba(96, 165, 250, 0.35) !important;
+          color: #93c5fd !important;
+        }
+        .page-wrapper.app-dark-mode .marks-badge {
+          background: #1e293b !important;
+          color: #cbd5e1 !important;
+        }
+        .page-wrapper.app-dark-mode .progress-track {
+          background: #1e293b !important;
+        }
+        .page-wrapper.app-dark-mode .filter-pill.active {
+          background: #2563eb !important;
+          border-color: #2563eb !important;
+          color: #ffffff !important;
+        }
+        .page-wrapper.app-dark-mode .bottom-waves path:first-child {
+          fill: #1e3a8a;
+          fill-opacity: 0.35;
+        }
+        .page-wrapper.app-dark-mode .bottom-waves path:last-child {
+          fill: #1d4ed8;
+          fill-opacity: 0.45;
+        }
+        .page-wrapper.app-dark-mode .dots-top-left,
+        .page-wrapper.app-dark-mode .dots-bottom-right {
+          opacity: 0.25;
+        }
         :root {
           --ease-premium: cubic-bezier(0.22, 1, 0.36, 1);
           --ease-spring: cubic-bezier(0.34, 1.36, 0.64, 1);
         }
 
         @keyframes fadeUpGlide {
-          0% {
-            opacity: 0;
-            transform: translateY(14px);
-          }
-          100% {
-            opacity: 1;
-            transform: translateY(0);
-          }
+          0% { opacity: 0; transform: translateY(10px); }
+          100% { opacity: 1; transform: translateY(0); }
         }
 
         @keyframes softScaleIn {
-          0% {
-            opacity: 0;
-            transform: scale(0.97) translateY(8px);
-          }
-          100% {
-            opacity: 1;
-            transform: scale(1) translateY(0);
-          }
+          0% { opacity: 0; transform: scale(0.98) translateY(6px); }
+          100% { opacity: 1; transform: scale(1) translateY(0); }
         }
 
         @keyframes barGrowX {
-          0% {
-            transform: scaleX(0);
-          }
-          100% {
-            transform: scaleX(1);
-          }
+          0% { transform: scaleX(0); }
+          100% { transform: scaleX(1); }
+        }
+@keyframes alertSlideShake {
+          0% { opacity: 0; transform: translateY(-8px) scale(0.985); }
+          60% { opacity: 1; transform: translateY(2px) scale(1); }
+          80% { transform: translateX(-4px); }
+          100% { opacity: 1; transform: translateX(0); }
         }
 
-        @keyframes svgBarRise {
-          0% {
-            opacity: 0.35;
-            transform: translateY(10px);
-          }
-          100% {
-            opacity: 1;
-            transform: translateY(0);
-          }
+        .vtu-alert-box {
+          display: flex;
+          align-items: flex-start;
+          gap: 12px;
+          max-width: 740px;
+          margin: 16px auto 0;
+          padding: 14px 18px;
+          border-radius: 14px;
+          background: linear-gradient(135deg, #fff5f5 0%, #fef2f2 100%);
+          border: 1px solid #fecaca;
+          border-left: 4px solid #dc2626;
+          color: #991b1b;
+          font-size: 0.88rem;
+          font-weight: 500;
+          line-height: 1.55;
+          text-align: left;
+          box-shadow: 0 10px 24px rgba(220, 38, 38, 0.08);
+          animation: alertSlideShake 0.36s var(--ease-premium) both;
         }
-
-        @keyframes gentleFloat {
-          0%, 100% {
-            transform: translateY(0px);
-          }
-          50% {
-            transform: translateY(-5px);
-          }
-        }
-
         .anim-view-enter {
-          animation: fadeUpGlide 0.42s var(--ease-premium) both;
+          animation: fadeUpGlide 0.28s var(--ease-premium) both;
         }
 
         .anim-card-stagger {
-          animation: softScaleIn 0.44s var(--ease-premium) both;
-        }
-
-        .anim-float-subtle {
-          animation: gentleFloat 4.8s ease-in-out infinite;
+          animation: softScaleIn 0.3s var(--ease-premium) both;
         }
 
         .progress-fill {
           transform-origin: left center;
-          animation: barGrowX 0.75s var(--ease-premium) both;
-          transition: width 0.45s var(--ease-premium);
-        }
-
-        .svg-bar-animated {
-          transform-box: fill-box;
-          transform-origin: bottom center;
-          animation: svgBarRise 0.6s var(--ease-premium) both;
-          transition: opacity 0.2s ease, filter 0.2s ease;
-        }
-
-        .svg-bar-animated:hover {
-          filter: brightness(1.08);
+          animation: barGrowX 0.55s var(--ease-premium) both;
+          transition: width 0.35s var(--ease-premium);
         }
 
         .form-card,
         .info-card,
         .report-card,
         .practice-card {
-          transition: transform 0.25s var(--ease-premium), box-shadow 0.25s var(--ease-premium), border-color 0.25s ease;
+          transition: transform 0.2s var(--ease-premium), box-shadow 0.2s var(--ease-premium);
         }
 
         .form-card:hover,
         .info-card:hover {
-          transform: translateY(-3px);
-          box-shadow: 0 14px 30px rgba(29, 99, 220, 0.08);
-        }
-
-        .practice-item {
-          transition: transform 0.22s var(--ease-premium), background-color 0.2s ease, border-color 0.2s ease;
-        }
-
-        .practice-item:hover {
-          transform: translateX(3px);
+          transform: translateY(-2px);
+          box-shadow: 0 12px 24px rgba(29, 99, 220, 0.07);
         }
 
         .btn-primary,
         .btn-secondary,
         .btn-navy {
-          transition: transform 0.2s var(--ease-spring), box-shadow 0.22s var(--ease-premium), background-color 0.2s ease, border-color 0.2s ease;
+          transition: transform 0.16s var(--ease-spring), box-shadow 0.2s var(--ease-premium), background-color 0.2s ease;
         }
 
         .btn-primary:hover:not(:disabled),
         .btn-secondary:hover:not(:disabled),
         .btn-navy:hover:not(:disabled) {
-          transform: translateY(-1.5px);
+          transform: translateY(-1px);
         }
 
-        .btn-primary:active:not(:disabled),
-        .btn-secondary:active:not(:disabled),
-        .btn-navy:active:not(:disabled) {
-          transform: translateY(0) scale(0.985);
-        }
-
-        @media (prefers-reduced-motion: reduce) {
-          .anim-view-enter,
-          .anim-card-stagger,
-          .anim-float-subtle,
-          .progress-fill,
-          .svg-bar-animated {
-            animation: none !important;
-            transition: none !important;
-          }
-        }
-
-        /* ===== VTU PYQ ANALYZER: VISIBLE PREMIUM ANIMATIONS ===== */
-        @keyframes vtuAmbientDrift {
-          0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
-          50% { transform: translate3d(-24px, 22px, 0) scale(1.08); }
-        }
-        @keyframes vtuRingFloat {
-          0%, 100% { transform: translate(0, 0) scale(1); opacity: .55; }
-          50% { transform: translate(-28px, 24px) scale(1.08); opacity: .95; }
-        }
-        @keyframes vtuGlowPulse {
-          0%, 100% { box-shadow: 0 0 0 0 rgba(96,165,250,.12), 0 18px 55px rgba(37,99,235,.13); }
-          50% { box-shadow: 0 0 0 13px rgba(96,165,250,.06), 0 24px 70px rgba(37,99,235,.2); }
-        }
-        @keyframes vtuFieldReveal {
-          from { opacity: 0; transform: translateX(18px); }
-          to { opacity: 1; transform: translateX(0); }
-        }
-        @keyframes vtuBarDance {
-          0%, 100% { transform: scaleY(.82); filter: brightness(.95); }
-          50% { transform: scaleY(1); filter: brightness(1.16); }
-        }
-        @keyframes vtuShine {
-          0% { transform: translateX(-160%) skewX(-18deg); }
-          55%, 100% { transform: translateX(220%) skewX(-18deg); }
-        }
-        @keyframes vtuDotDrift {
-          0%, 100% { background-position: 0 0; }
-          50% { background-position: 18px 22px; }
-        }
-        .page-wrapper { position: relative; isolation: isolate; overflow: hidden; }
-        .page-wrapper::before {
-          content: ""; position: fixed; z-index: -1; pointer-events: none;
-          width: 520px; height: 520px; border-radius: 50%; top: 90px; right: -210px;
-          background: radial-gradient(circle, rgba(96,165,250,.18), rgba(147,197,253,.07) 48%, transparent 72%);
-          filter: blur(8px); animation: vtuAmbientDrift 11s ease-in-out infinite;
-        }
-        .page-wrapper::after {
-          content: ""; position: fixed; z-index: -1; pointer-events: none;
-          width: 440px; height: 440px; border-radius: 50%; bottom: -210px; left: -170px;
-          background: radial-gradient(circle, rgba(129,140,248,.13), rgba(191,219,254,.05) 52%, transparent 72%);
-          filter: blur(10px); animation: vtuAmbientDrift 14s ease-in-out infinite reverse;
-        }
-        .auth-page {
-          animation: fadeUpGlide .8s cubic-bezier(.16,1,.3,1) both, vtuGlowPulse 6s ease-in-out 1s infinite;
-          transform-origin: center top;
-        }
-        .auth-visual { background-size: 180% 180%; animation: vtuGradientFlow 12s ease infinite; }
-        @keyframes vtuGradientFlow {
-          0%, 100% { background-position: 0% 50%; }
-          50% { background-position: 100% 50%; }
-        }
-        .auth-visual::before { animation: vtuRingFloat 9s ease-in-out infinite; }
-        .auth-visual::after { animation: vtuRingFloat 7s ease-in-out -2s infinite reverse; }
-        .auth-brand-mark { animation: gentleFloat 3s ease-in-out infinite, vtuGlowPulse 5s ease-in-out infinite; }
-        .auth-form-panel > * { animation: vtuFieldReveal .65s cubic-bezier(.16,1,.3,1) both; }
-        .auth-form-panel > *:nth-child(1) { animation-delay: .08s; }
-        .auth-form-panel > *:nth-child(2) { animation-delay: .14s; }
-        .auth-form-panel > *:nth-child(3) { animation-delay: .20s; }
-        .auth-fields .auth-field { animation: vtuFieldReveal .55s cubic-bezier(.16,1,.3,1) both; }
-        .auth-fields .auth-field:nth-child(1) { animation-delay: .12s; }
-        .auth-fields .auth-field:nth-child(2) { animation-delay: .18s; }
-        .auth-fields .auth-field:nth-child(3) { animation-delay: .24s; }
-        .auth-fields .auth-field:nth-child(4) { animation-delay: .30s; }
-        .auth-fields .auth-field:nth-child(5) { animation-delay: .36s; }
-        .auth-fields .auth-field:nth-child(6) { animation-delay: .42s; }
-        .auth-submit { position: relative; overflow: hidden; }
-        .auth-submit::after, .btn-primary::after {
-          content: ""; position: absolute; top: -30%; bottom: -30%; left: 0; width: 38%;
-          background: linear-gradient(90deg, transparent, rgba(255,255,255,.28), transparent);
-          transform: translateX(-160%) skewX(-18deg); pointer-events: none;
-        }
-        .auth-submit:hover::after, .btn-primary:hover::after { animation: vtuShine .9s ease; }
-        .auth-input { transition: transform .25s ease, border-color .2s, box-shadow .2s, background .2s; }
-        .auth-input:focus { transform: translateY(-2px); }
-        .hero-container { position: relative; isolation: isolate; }
-        .hero-container::before {
-          content: ""; position: absolute; z-index: -1; pointer-events: none;
-          width: 460px; height: 460px; right: 3%; top: -90px; border-radius: 50%;
-          background: radial-gradient(circle, rgba(96,165,250,.16), rgba(191,219,254,.06) 55%, transparent 72%);
-          animation: vtuAmbientDrift 9s ease-in-out infinite;
-        }
-        .hero-title { animation: fadeUpGlide .75s cubic-bezier(.16,1,.3,1) both; }
-        .hero-subtitle { animation: fadeUpGlide .8s cubic-bezier(.16,1,.3,1) .12s both; }
-        .cta-wrapper { animation: fadeUpGlide .8s cubic-bezier(.16,1,.3,1) .22s both; }
-        .laptop-wrapper { animation: gentleFloat 4s ease-in-out infinite, softScaleIn .8s cubic-bezier(.16,1,.3,1) .15s both; }
-        .laptop-screen { transition: transform .35s ease, box-shadow .35s ease; }
-        .laptop-wrapper:hover .laptop-screen { transform: translateY(-6px) rotateY(-3deg); box-shadow: 0 28px 65px rgba(29,99,220,.22); }
-        .bars-container .bar {
-          transform-origin: bottom center; animation: vtuBarDance 2.8s ease-in-out infinite;
-        }
-        .bars-container .bar:nth-child(2) { animation-delay: .2s; }
-        .bars-container .bar:nth-child(3) { animation-delay: .4s; }
-        .bars-container .bar:nth-child(4) { animation-delay: .6s; }
-        .bars-container .bar:nth-child(5) { animation-delay: .8s; }
-        .bars-container .bar:nth-child(6) { animation-delay: 1s; }
-        .stats-bar { animation: softScaleIn .75s cubic-bezier(.16,1,.3,1) .25s both; }
-        .stat-item { transition: transform .25s ease, background .25s ease; }
-        .stat-item:hover { transform: translateY(-5px); }
-        @media (prefers-reduced-motion: reduce) {
-          .page-wrapper::before, .page-wrapper::after, .auth-page, .auth-visual,
-          .auth-visual::before, .auth-visual::after, .auth-brand-mark,
-          .auth-form-panel > *, .auth-fields .auth-field, .hero-title,
-          .hero-subtitle, .cta-wrapper, .laptop-wrapper, .bars-container .bar,
-          .stats-bar { animation: none !important; }
-        }
-
-        /* ===== PRINT & COMPONENT STYLES ===== */
-        .print-full-report {
-          display: none;
-        }
+        .print-full-report { display: none; }
         @media print {
           .navbar, .bottom-waves, .dots-top-left, .dots-bottom-right, .no-print, .screen-only-report {
             display: none !important;
           }
-          .print-full-report {
-            display: block !important;
-          }
-          .page-wrapper {
-            background: #ffffff !important;
-            padding: 0 !important;
-          }
-          .analyze-container {
-            max-width: 100% !important;
-            margin: 0 !important;
-            padding: 12px !important;
-          }
+          .print-full-report { display: block !important; }
+          .page-wrapper { background: #ffffff !important; padding: 0 !important; }
+          .analyze-container { max-width: 100% !important; margin: 0 !important; padding: 12px !important; }
           .report-card, .practice-card {
             box-shadow: none !important;
             border: 1px solid #cbd5e1 !important;
@@ -1674,125 +1626,75 @@ export default function App() {
             margin-bottom: 16px !important;
           }
         }
-        .filter-pill-row {
-          display: flex;
-          flex-wrap: wrap;
-          gap: 8px;
-          margin: 14px 0 18px;
-        }
+        .filter-pill-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 18px; }
         .filter-pill {
-          border: 1px solid #cbd5e1;
-          background: #f8fafc;
-          color: #334155;
-          font-size: 0.78rem;
-          font-weight: 600;
-          padding: 6px 12px;
-          border-radius: 999px;
-          cursor: pointer;
-          transition: transform 0.18s var(--ease-spring), background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+          border: 1px solid #cbd5e1; background: #f8fafc; color: #334155;
+          font-size: 0.78rem; font-weight: 600; padding: 6px 12px;
+          border-radius: 999px; cursor: pointer; transition: all 0.18s ease;
         }
-        .filter-pill:hover {
-          border-color: #2563eb;
-          color: #1d63dc;
-          transform: translateY(-1px);
-        }
+        .filter-pill:hover { border-color: #2563eb; color: #1d63dc; }
         .filter-pill.active {
-          background: #1d63dc;
-          border-color: #1d63dc;
-          color: #ffffff;
-          box-shadow: 0 4px 12px rgba(29, 99, 220, 0.22);
+          background: #1d63dc; border-color: #1d63dc; color: #ffffff;
         }
         .module-badge {
-          display: inline-flex;
-          align-items: center;
-          gap: 5px;
-          background: #eff6ff;
-          color: #1d4ed8;
-          border: 1px solid #bfdbfe;
-          font-size: 0.72rem;
-          font-weight: 700;
-          padding: 2px 8px;
-          border-radius: 6px;
-          margin-right: 8px;
+          display: inline-flex; align-items: center; gap: 5px;
+          background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe;
+          font-size: 0.72rem; font-weight: 700; padding: 2px 8px;
+          border-radius: 6px; margin-right: 8px;
         }
         .marks-badge {
-          display: inline-flex;
-          align-items: center;
-          background: #f1f5f9;
-          color: #475569;
-          font-size: 0.71rem;
-          font-weight: 600;
-          padding: 2px 7px;
-          border-radius: 6px;
+          display: inline-flex; align-items: center;
+          background: #f1f5f9; color: #475569; font-size: 0.71rem;
+          font-weight: 600; padding: 2px 7px; border-radius: 6px;
         }
         .concept-chip {
-          display: inline-block;
-          margin-top: 6px;
-          font-size: 0.76rem;
-          color: #1e3a8a;
-          background: #eff6ff;
-          border-left: 3px solid #2563eb;
-          padding: 4px 9px;
-          border-radius: 0 6px 6px 0;
+          display: inline-block; margin-top: 6px; font-size: 0.76rem;
+          color: #1e3a8a; background: #eff6ff; border-left: 3px solid #2563eb;
+          padding: 4px 9px; border-radius: 0 6px 6px 0;
         }
         .copy-q-btn {
-          display: inline-flex;
-          align-items: center;
-          gap: 5px;
-          border: 1px solid #cbd5e1;
-          background: #ffffff;
-          color: #334155;
-          font-size: 0.75rem;
-          font-weight: 600;
-          padding: 5px 10px;
-          border-radius: 8px;
-          cursor: pointer;
-          transition: transform 0.18s var(--ease-spring), border-color 0.2s ease, color 0.2s ease, background-color 0.2s ease;
+          display: inline-flex; align-items: center; gap: 5px;
+          border: 1px solid #cbd5e1; background: #ffffff; color: #334155;
+          font-size: 0.75rem; font-weight: 600; padding: 5px 10px;
+          border-radius: 8px; cursor: pointer; transition: all 0.18s ease;
         }
-        .copy-q-btn:hover {
-          border-color: #2563eb;
-          color: #1d63dc;
-          background: #eff6ff;
-          transform: translateY(-1px);
-        }
+        .copy-q-btn:hover { border-color: #2563eb; color: #1d63dc; background: #eff6ff; }
         .subject-preview-pill {
-          margin-top: 8px;
-          padding: 6px 10px;
-          border-radius: 8px;
-          background: #eff6ff;
-          border: 1px solid #dbeafe;
-          color: #1e3a8a;
-          font-size: 0.76rem;
-          font-weight: 600;
-          line-height: 1.4;
-          word-break: break-word;
-          animation: softScaleIn 0.28s var(--ease-premium) both;
+          margin-top: 8px; padding: 6px 10px; border-radius: 8px;
+          background: #eff6ff; border: 1px solid #dbeafe; color: #1e3a8a;
+          font-size: 0.76rem; font-weight: 600; line-height: 1.4; word-break: break-word;
         }
       `}</style>
 
-      <div className="vx-bg" aria-hidden="true">
-        <span className="vx-blob b1"></span>
-        <span className="vx-blob b2"></span>
-        <span className="vx-blob b3"></span>
-        {[
-          ['12%', '18%', '0s'], ['78%', '12%', '.6s'], ['32%', '72%', '1.2s'],
-          ['88%', '58%', '1.8s'], ['55%', '35%', '2.4s'], ['6%', '60%', '.9s']
-        ].map(([l, t, d], i) => (
-          <span key={i} className="vx-spark" style={{ left: l, top: t, animationDelay: d }} />
-        ))}
-      </div>
       <div className="dots-top-left"></div>
       <div className="dots-bottom-right"></div>
 
       {/* ================= NAVBAR ================= */}
       <header className="navbar">
-        <div
-          className="brand"
-          onClick={() => isAuthenticated && goToTab('home')}
-          style={{ cursor: isAuthenticated ? 'pointer' : 'default' }}
-        >
-          <GraduationCap size={32} color="#0f294a" strokeWidth={2.2} />
-          <span>VTU PYQ Analyzer</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexShrink: 0 }}>
+          <button
+            type="button"
+            className="nav-back-btn"
+            onClick={handleGoBack}
+            disabled={tabHistory.length === 0}
+            title={tabHistory.length > 0 ? 'Go back to previous page' : 'No previous page'}
+            aria-label="Go back to previous page"
+          >
+            <ArrowLeft size={16} /> Back
+          </button>
+
+          <div
+            className="brand"
+            onClick={() => isAuthenticated && goToTab('home')}
+            style={{ cursor: isAuthenticated ? 'pointer' : 'default' }}
+          >
+            <GraduationCap
+              size={30}
+              color={darkMode ? '#60a5fa' : '#0f294a'}
+              strokeWidth={2.2}
+            />
+            <span>VTU PYQ Analyzer</span>
+          </div>
         </div>
 
         {isAuthenticated && (
@@ -1803,6 +1705,13 @@ export default function App() {
               onClick={() => goToTab('home')}
             >
               Home
+            </button>
+            <button
+              type="button"
+              className={`nav-btn ${activeTab === 'studio' ? 'active' : ''}`}
+              onClick={() => goToTab('studio')}
+            >
+              Exam Buddy
             </button>
             <button
               type="button"
@@ -1830,7 +1739,7 @@ export default function App() {
 
         <div
           className="nav-auth-actions"
-          style={{ display: 'flex', alignItems: 'center', gap: '16px' }}
+          style={{ display: 'flex', alignItems: 'center', gap: '10px', flexShrink: 0 }}
         >
           {isAuthenticated && activeTab === 'home' && (
             <button
@@ -1838,7 +1747,7 @@ export default function App() {
               className="btn-primary"
               onClick={() => goToTab('analyze')}
             >
-              Start Analyzing <ArrowRight size={18} />
+              Start Analyzing <ArrowRight size={17} />
             </button>
           )}
 
@@ -1859,6 +1768,24 @@ export default function App() {
               <Home size={16} /> Back to Home
             </button>
           ) : null}
+
+          <button
+            type="button"
+            className="theme-toggle-btn"
+            onClick={toggleTheme}
+            title={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            aria-label={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+          >
+            {darkMode ? (
+              <>
+                <Sun size={16} /> Light
+              </>
+            ) : (
+              <>
+                <Moon size={16} /> Dark
+              </>
+            )}
+          </button>
         </div>
       </header>
 
@@ -1890,19 +1817,6 @@ export default function App() {
               position: relative;
               overflow: hidden;
             }
-            .auth-visual::before, .auth-visual::after {
-              content: "";
-              position: absolute;
-              border: 1px solid rgba(255,255,255,.18);
-              border-radius: 50%;
-              pointer-events: none;
-            }
-            .auth-visual::before {
-              width: 360px; height: 360px; right: -150px; top: -125px;
-            }
-            .auth-visual::after {
-              width: 260px; height: 260px; right: -95px; top: -75px;
-            }
             .auth-brand-mark {
               width: 58px; height: 58px; border-radius: 18px;
               display: grid; place-items: center;
@@ -1919,9 +1833,7 @@ export default function App() {
               color: rgba(255,255,255,.84);
               line-height: 1.75; font-size: 0.98rem; max-width: 440px;
             }
-            .auth-benefits {
-              display: grid; gap: 14px; margin-top: 30px;
-            }
+            .auth-benefits { display: grid; gap: 14px; margin-top: 30px; }
             .auth-benefit {
               display: flex; align-items: center; gap: 12px;
               color: #ffffff; font-size: .94rem;
@@ -1960,16 +1872,12 @@ export default function App() {
               display: flex; align-items: center; justify-content: space-between;
               gap: 8px; margin-bottom: 6px;
             }
-            .auth-label-row label {
-              margin-bottom: 0;
-            }
+            .auth-label-row label { margin-bottom: 0; }
             .auth-inline-link {
               border: 0; background: transparent; color: #1d63dc;
               font-size: .8rem; font-weight: 650; cursor: pointer; padding: 0;
             }
-            .auth-inline-link:hover {
-              text-decoration: underline;
-            }
+            .auth-inline-link:hover { text-decoration: underline; }
             .auth-input-wrap { position: relative; }
             .auth-input-icon {
               position: absolute; left: 14px; top: 50%;
@@ -1981,7 +1889,6 @@ export default function App() {
               border: 1px solid #d7e2f0; border-radius: 12px;
               padding: 0 44px 0 43px; color: #102b4e;
               background: #f9fbff; outline: none; font-size: .91rem;
-              transition: border-color .2s, box-shadow .2s, background .2s;
             }
             .auth-input:focus {
               border-color: #4385ef; background: #ffffff;
@@ -2001,11 +1908,6 @@ export default function App() {
               color: #ffffff; font-size: .96rem; font-weight: 700;
               background: linear-gradient(100deg, #2563eb, #1553c7);
               box-shadow: 0 10px 22px rgba(37,99,235,.22);
-              transition: transform .2s, box-shadow .2s;
-            }
-            .auth-submit:hover {
-              transform: translateY(-1px);
-              box-shadow: 0 13px 26px rgba(37,99,235,.28);
             }
             .auth-switch {
               text-align: center; color: #64748b; font-size: .88rem;
@@ -2018,7 +1920,6 @@ export default function App() {
             .auth-message {
               padding: 11px 13px; border-radius: 10px; font-size: .82rem;
               line-height: 1.5; margin: 0 0 14px;
-              animation: softScaleIn 0.25s var(--ease-premium) both;
             }
             .auth-message.success {
               color: #14532d; background: #f0fdf4; border: 1px solid #bbf7d0;
@@ -2043,18 +1944,12 @@ export default function App() {
               .auth-form-panel { padding: 28px 20px; }
               .auth-form-panel h1 { font-size: 1.65rem; }
             }
-            @media (max-width: 760px) {
-              .nav-auth-actions { gap: 10px !important; }
-              .nav-auth-actions .btn-primary, .nav-auth-actions .btn-navy {
-                padding-left: 12px; padding-right: 12px; font-size: .82rem;
-              }
-            }
           `}</style>
 
           <main key={`auth-${activeTab}`} className="auth-page anim-view-enter">
             <section className="auth-visual">
               <div>
-                <div className="auth-brand-mark anim-float-subtle">
+                <div className="auth-brand-mark">
                   <GraduationCap size={34} color="#ffffff" />
                 </div>
                 <div style={{ color: '#bfdbfe', fontWeight: 700, letterSpacing: '1.8px', fontSize: '.78rem', marginBottom: '14px' }}>
@@ -2281,7 +2176,6 @@ export default function App() {
       {activeTab === 'profile' && isAuthenticated && (
         <main key="tab-profile" className="analyze-container anim-view-enter">
           <div
-            className="anim-float-subtle"
             style={{
               width: '72px',
               height: '72px',
@@ -2457,17 +2351,17 @@ export default function App() {
               </div>
             </div>
 
-            <div className="laptop-wrapper anim-float-subtle">
+            <div className="laptop-wrapper">
               <div className="laptop-screen">
                 <div className="chart-box">
                   <div className="chart-title">Repeated Trends</div>
                   <div className="bars-container">
-                    <div className="bar" style={{ height: '35%', animationDelay: '0.08s' }}></div>
-                    <div className="bar" style={{ height: '48%', animationDelay: '0.16s' }}></div>
-                    <div className="bar" style={{ height: '62%', animationDelay: '0.24s' }}></div>
-                    <div className="bar" style={{ height: '55%', animationDelay: '0.32s' }}></div>
-                    <div className="bar" style={{ height: '80%', animationDelay: '0.40s' }}></div>
-                    <div className="bar" style={{ height: '95%', animationDelay: '0.48s' }}></div>
+                    <div className="bar" style={{ height: '35%' }}></div>
+                    <div className="bar" style={{ height: '48%' }}></div>
+                    <div className="bar" style={{ height: '62%' }}></div>
+                    <div className="bar" style={{ height: '55%' }}></div>
+                    <div className="bar" style={{ height: '80%' }}></div>
+                    <div className="bar" style={{ height: '95%' }}></div>
                   </div>
                 </div>
 
@@ -2508,7 +2402,7 @@ export default function App() {
             </div>
           </main>
 
-          <section className="stats-bar anim-card-stagger" style={{ animationDelay: '0.12s' }}>
+          <section className="stats-bar anim-card-stagger">
             <button
               type="button"
               className="stat-item"
@@ -2558,21 +2452,21 @@ export default function App() {
           <CloudUpload
             size={44}
             strokeWidth={2.2}
-            className="cloud-header-icon anim-float-subtle"
+            className="cloud-header-icon"
           />
           <h1 className="analyze-title">
             Analyze Your <span>Question Paper</span>
           </h1>
           <p className="analyze-subtitle">
             Select your B.E. department, VTU scheme, semester (1st–8th), and
-            subject to analyze repeated questions & concepts or upload a PDF.
+            subject to analyze repeated questions & concepts across 1 to 8 PDFs.
           </p>
 
           <div
             className="form-grid-top"
             style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(235px, 1fr))' }}
           >
-            <div className="form-card anim-card-stagger" style={{ animationDelay: '0.04s' }}>
+            <div className="form-card">
               <div className="card-header">
                 <div className="card-header-left">
                   <Building2 size={20} className="card-icon" />
@@ -2594,7 +2488,7 @@ export default function App() {
               </select>
             </div>
 
-            <div className="form-card anim-card-stagger" style={{ animationDelay: '0.08s' }}>
+            <div className="form-card">
               <div className="card-header">
                 <div className="card-header-left">
                   <Layers size={20} className="card-icon" />
@@ -2614,7 +2508,7 @@ export default function App() {
               </select>
             </div>
 
-            <div className="form-card anim-card-stagger" style={{ animationDelay: '0.12s' }}>
+            <div className="form-card">
               <div className="card-header">
                 <div className="card-header-left">
                   <GraduationCap size={20} className="card-icon" />
@@ -2635,7 +2529,7 @@ export default function App() {
               </select>
             </div>
 
-            <div className="form-card anim-card-stagger" style={{ animationDelay: '0.16s' }}>
+            <div className="form-card">
               <div className="card-header">
                 <div className="card-header-left">
                   <BookOpen size={20} className="card-icon" />
@@ -2674,11 +2568,11 @@ export default function App() {
           </div>
 
           <div className="form-grid-upload">
-            <div className="form-card anim-card-stagger" style={{ animationDelay: '0.2s' }}>
+            <div className="form-card">
               <div className="card-header">
                 <div className="card-header-left">
                   <Upload size={20} className="card-icon" />
-                  <span>Upload Question Paper PDF (Optional — Extracts Text Automatically)</span>
+                  <span>Upload 1 to 8 Question Paper PDFs</span>
                 </div>
               </div>
               <label
@@ -2692,15 +2586,14 @@ export default function App() {
               >
                 <FileText size={24} color="#1d63dc" />
                 <p>
-                  {selectedFile
-                    ? `Selected: ${selectedFile.name}${
-                        selectedFile.isSample ? ' (VTU 2022 Syllabus Archive)' : ' (Ready for PDF Text Extraction)'
-                      }`
-                    : 'Drag & drop your VTU PDF here or click to browse'}
+                  {selectedFiles.length > 0
+                    ? `Selected (${selectedFiles.length}/8): ${selectedFiles.map((f) => f.name).join(', ')}`
+                    : 'Drag & drop 1 to 8 VTU PDFs here or click to browse'}
                 </p>
                 <input
                   type="file"
                   accept=".pdf"
+                  multiple
                   hidden
                   onChange={handleFileInputChange}
                 />
@@ -2708,7 +2601,35 @@ export default function App() {
             </div>
           </div>
 
-          <div className="action-row anim-card-stagger" style={{ animationDelay: '0.24s' }}>
+         {backendError && (
+            <div className="vtu-alert-box" role="alert">
+              <span
+                style={{
+                  width: '22px',
+                  height: '22px',
+                  borderRadius: '50%',
+                  background: '#dc2626',
+                  color: '#ffffff',
+                  fontSize: '0.78rem',
+                  fontWeight: 700,
+                  display: 'grid',
+                  placeItems: 'center',
+                  flexShrink: 0,
+                  marginTop: '1px'
+                }}
+              >
+                !
+              </span>
+              <div>
+                <div style={{ fontWeight: 700, color: '#7f1d1d', marginBottom: '2px' }}>
+                  Validation Error
+                </div>
+                <div>{backendError}</div>
+              </div>
+            </div>
+          )}
+
+          <div className="action-row">
             <button
               type="button"
               className="btn-primary"
@@ -2716,7 +2637,7 @@ export default function App() {
               disabled={!canAnalyze}
             >
               <BarChart2 size={18} />{' '}
-              {isAnalyzing ? 'Extracting & Analyzing...' : 'Analyze Paper'}{' '}
+              {isAnalyzing || backendLoading ? 'Analyzing...' : 'Analyze Paper'}{' '}
               <ArrowRight size={18} />
             </button>
 
@@ -2728,9 +2649,7 @@ export default function App() {
               <Sparkles size={16} /> Use Sample VTU PDF
             </button>
 
-            {isAnalyzing && <div className="vx-loading-bar" style={{ width: '100%' }} />}
-
-            {(department || selectedScheme || semester || subject || selectedFile || reportData) && (
+            {(department || selectedScheme || semester || subject || selectedFiles.length > 0 || reportData) && (
               <button
                 type="button"
                 className="btn-secondary"
@@ -2746,7 +2665,7 @@ export default function App() {
       {/* ================= ANALYSIS RESULTS PAGE ================= */}
       {activeTab === 'results' && reportData && (
         <main key="tab-results" className="analyze-container anim-view-enter">
-          <CloudUpload size={40} strokeWidth={2.2} className="cloud-header-icon no-print anim-float-subtle" />
+          <CloudUpload size={40} strokeWidth={2.2} className="cloud-header-icon no-print" />
           <h1 className="analyze-title">
             Question Paper <span>Results</span>
           </h1>
@@ -2762,25 +2681,12 @@ export default function App() {
                   VTU {reportData.scheme} Scheme • {reportData.department} •{' '}
                   {reportData.semester} • Source: {reportData.sourceLabel}
                 </p>
-                <div style={{ marginTop: '8px', display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-                  <span
-                    style={{
-                      fontSize: '0.75rem',
-                      fontWeight: 600,
-                      padding: '3px 10px',
-                      borderRadius: '999px',
-                      background: reportData.hasRealPdfText ? '#dcfce7' : '#eff6ff',
-                      color: reportData.hasRealPdfText ? '#166534' : '#1d4ed8',
-                      border: `1px solid ${reportData.hasRealPdfText ? '#86efac' : '#bfdbfe'}`
-                    }}
-                  >
-                    {reportData.hasRealPdfText
-                      ? `Live PDF Content Extracted (${reportData.pageEstimate} page${reportData.pageEstimate > 1 ? 's' : ''}) + VTU PYQ Trends`
-                      : 'VTU 2022 Scheme Repeated Questions & Concept Dataset'}
-                  </span>
-                </div>
               </div>
-
+{reportData.mismatchWarning && (
+              <div className="auth-message error" role="alert" style={{ marginTop: '14px' }}>
+                {reportData.mismatchWarning}
+              </div>
+            )}
               <div className="no-print" style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
                 <button
                   type="button"
@@ -2800,6 +2706,11 @@ export default function App() {
                 </button>
               </div>
             </div>
+{reportData.mismatchWarning && (
+              <div className="auth-message error" role="alert" style={{ marginTop: '14px' }}>
+                {reportData.mismatchWarning}
+              </div>
+            )}
 
             <div className="action-row no-print" style={{ justifyContent: 'flex-start', marginTop: '18px' }}>
               <button
@@ -2825,25 +2736,25 @@ export default function App() {
               <section key={`section-analysis-${topicModuleFilter}`} className="report-card anim-card-stagger">
                 <div className="report-header">
                   <div>
-                    <h3>{reportData.subject} — Module 1 to 5 Concept Breakdown</h3>
+                    <h3>{reportData.subject} — Module / Topic Concept Breakdown</h3>
                     <p style={{ fontSize: '0.84rem', color: '#475569', marginTop: '4px' }}>
-                      Select a module filter to inspect repeated concepts and related past questions.
+                      Select a filter to inspect repeated concepts and related past questions.
                     </p>
                   </div>
                   <span className="report-badge">
-                    Showing {filteredTopics.length} of {reportData.topics.length} Modules
+                    Showing {filteredTopics.length} of {reportData.topics.length} Items
                   </span>
                 </div>
 
                 <div className="filter-pill-row no-print">
-                  {['ALL', 'Module 1', 'Module 2', 'Module 3', 'Module 4', 'Module 5'].map((mod) => (
+                  {['ALL', ...reportData.topics.map((t) => t.module)].map((mod) => (
                     <button
                       key={mod}
                       type="button"
                       className={`filter-pill ${topicModuleFilter === mod ? 'active' : ''}`}
                       onClick={() => setTopicModuleFilter(mod)}
                     >
-                      {mod === 'ALL' ? 'All Modules (1–5)' : mod}
+                      {mod === 'ALL' ? 'All Repeated Topics' : mod}
                     </button>
                   ))}
                 </div>
@@ -2858,12 +2769,8 @@ export default function App() {
                   }}
                 >
                   <div>
-                    {filteredTopics.map((item, idx) => (
-                      <div
-                        key={item.topic}
-                        className="topic-row anim-card-stagger"
-                        style={{ animationDelay: `${idx * 0.06}s` }}
-                      >
+                    {filteredTopics.map((item) => (
+                      <div key={item.topic} className="topic-row">
                         <div style={{ marginBottom: '6px' }}>
                           <span className="module-badge">{item.module}</span>
                           <span className="marks-badge">{item.marks}</span>
@@ -2875,7 +2782,7 @@ export default function App() {
                         <div className="progress-track">
                           <div
                             className="progress-fill"
-                            style={{ width: `${item.weight}%`, animationDelay: `${0.12 + idx * 0.06}s` }}
+                            style={{ width: `${item.weight}%` }}
                           ></div>
                         </div>
                       </div>
@@ -2892,15 +2799,15 @@ export default function App() {
                     }}
                   >
                     <h4 style={{ margin: '0 0 8px', color: '#12345a', fontSize: '0.98rem' }}>
-                      Module Weightage Graph
+                      Module / Topic Weightage Graph
                     </h4>
                     <p style={{ margin: '0 0 8px', color: '#64748b', fontSize: '0.76rem' }}>
-                      Repeated question frequency weightage (%) across modules
+                      Repeated question frequency weightage (%) across items
                     </p>
                     <svg
                       viewBox="0 0 360 230"
                       role="img"
-                      aria-label="Bar graph showing the weightage of each analyzed module"
+                      aria-label="Bar graph showing the weightage of each analyzed module or topic"
                       style={{ display: 'block', width: '100%', height: 'auto', overflow: 'visible' }}
                     >
                       {[0, 25, 50, 75, 100].map((tick) => {
@@ -2918,13 +2825,9 @@ export default function App() {
                         const x = 44 + index * gap + (gap - barWidth) / 2;
                         const barHeight = Math.max(0, (Number(item.weight) / 100) * 160);
                         const y = 190 - barHeight;
-                        const shortMod = item.module.replace('Module ', 'M');
+                        const shortMod = item.module.replace('Module ', 'M').replace('Topic ', 'T');
                         return (
-                          <g
-                            key={item.topic}
-                            className="svg-bar-animated"
-                            style={{ animationDelay: `${0.14 + index * 0.07}s` }}
-                          >
+                          <g key={item.topic}>
                             <rect
                               x={x}
                               y={y}
@@ -2965,7 +2868,7 @@ export default function App() {
                           title={item.topic}
                         >
                           <span style={{ width: '7px', height: '7px', borderRadius: '2px', background: '#2563eb', flexShrink: 0 }} />
-                          {item.module.replace('Module ', 'M')}: {item.topic}
+                          {item.module.replace('Module ', 'M').replace('Topic ', 'T')}: {item.topic}
                         </span>
                       ))}
                     </div>
@@ -2979,11 +2882,7 @@ export default function App() {
                     </h4>
                     <div className="practice-list">
                       {relatedModuleQuestions.map((qItem, idx) => (
-                        <div
-                          key={idx}
-                          className="practice-item anim-card-stagger"
-                          style={{ gap: '14px', animationDelay: `${idx * 0.06}s` }}
-                        >
+                        <div key={idx} className="practice-item" style={{ gap: '14px' }}>
                           <div style={{ flex: 1 }}>
                             <div style={{ marginBottom: '6px' }}>
                               <span className="module-badge">{qItem.module}</span>
@@ -3060,7 +2959,7 @@ export default function App() {
                       type="text"
                       value={questionSearch}
                       onChange={(e) => setQuestionSearch(e.target.value)}
-                      placeholder="Search questions, concepts, or year..."
+                      placeholder="Search questions, concepts, or paper..."
                       style={{
                         width: '100%',
                         boxSizing: 'border-box',
@@ -3095,30 +2994,11 @@ export default function App() {
                     </p>
                   ) : (
                     filteredQuestions.map((qItem, idx) => (
-                      <div
-                        key={idx}
-                        className="practice-item anim-card-stagger"
-                        style={{ gap: '14px', animationDelay: `${Math.min(idx * 0.045, 0.35)}s` }}
-                      >
+                      <div key={idx} className="practice-item" style={{ gap: '14px' }}>
                         <div style={{ flex: 1 }}>
                           <div style={{ marginBottom: '6px' }}>
                             <span className="module-badge">{qItem.module}</span>
                             <span className="marks-badge">{qItem.marks}</span>
-                            {qItem.fromUploadedPdf && (
-                              <span
-                                style={{
-                                  marginLeft: '8px',
-                                  fontSize: '0.7rem',
-                                  fontWeight: 700,
-                                  color: '#166534',
-                                  background: '#dcfce7',
-                                  padding: '2px 7px',
-                                  borderRadius: '6px'
-                                }}
-                              >
-                                Extracted from Uploaded PDF
-                              </span>
-                            )}
                           </div>
                           <div className="practice-q">
                             Q{idx + 1}. {qItem.question}
@@ -3135,7 +3015,7 @@ export default function App() {
 
                         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '8px' }}>
                           <span className="freq-pill">
-                            {qItem.fromUploadedPdf ? 'In Uploaded PDF' : `Asked ${qItem.askedCount} times`}
+                            Asked {qItem.askedCount}x
                           </span>
                           <button
                             type="button"
@@ -3161,10 +3041,10 @@ export default function App() {
             )}
           </div>
 
-          {/* FULL PRINT VIEW (ALWAYS INCLUDES MODULE 1 TO 5 + ALL REPEATED QUESTIONS) */}
+          {/* FULL PRINT VIEW */}
           <div className="print-full-report">
             <section className="report-card">
-              <h3>Module 1 to 5 — Repeated Concept Weightage</h3>
+              <h3>Module / Topic Concept Weightage</h3>
               {reportData.topics.map((item) => (
                 <div key={item.topic} className="topic-row">
                   <div style={{ marginBottom: '6px' }}>
@@ -3199,7 +3079,7 @@ export default function App() {
                         <div className="concept-chip">Core Concept: {qItem.concept}</div>
                       )}
                       <div className="practice-sub" style={{ marginTop: '6px' }}>
-                        Asked {qItem.askedCount} times • Seen in: {qItem.years}
+                        Asked {qItem.askedCount}x • Seen in: {qItem.years}
                       </div>
                     </div>
                   </div>
@@ -3226,6 +3106,16 @@ export default function App() {
         </main>
       )}
 
+      {/* ================= EXAM BUDDY VIEW ================= */}
+      {activeTab === 'studio' && isAuthenticated && (
+        <StudyStudio
+          currentUser={currentUser}
+          vtuCurriculum={VTU_CURRICULUM}
+          latestReport={reportData}
+          darkMode={darkMode}
+        />
+      )}
+
       {/* ================= FEATURES VIEW ================= */}
       {activeTab === 'features' && (
         <main key="tab-features" className="analyze-container anim-view-enter">
@@ -3238,7 +3128,7 @@ export default function App() {
           </p>
 
           <div className="info-grid">
-            <div className="info-card anim-card-stagger" style={{ animationDelay: '0.05s' }}>
+            <div className="info-card">
               <Building2 size={26} color="#1d63dc" />
               <h3>Branch & Semester Filtering</h3>
               <p>
@@ -3246,20 +3136,20 @@ export default function App() {
                 load exact VTU 2022 scheme subject codes and titles.
               </p>
             </div>
-            <div className="info-card anim-card-stagger" style={{ animationDelay: '0.12s' }}>
+            <div className="info-card">
               <BarChart2 size={26} color="#1d63dc" />
               <h3>Repeated Questions & Concepts</h3>
               <p>
-                Breaks down Modules 1–5 with repeated question frequency, core
-                concepts, and keyword extraction from uploaded VTU PDFs.
+                Compares 1 to 8 uploaded VTU PDFs to find repeated questions,
+                core concepts, and topic weightage.
               </p>
             </div>
-            <div className="info-card anim-card-stagger" style={{ animationDelay: '0.19s' }}>
+            <div className="info-card">
               <CheckCircle2 size={26} color="#1d63dc" />
               <h3>Search, Copy & PDF Export</h3>
               <p>
-                Filter repeated VTU questions by module or concept, copy them in
-                one click, and download or print a full Module 1–5 PDF report.
+                Filter repeated VTU questions by module or keyword, copy in
+                one click, and download or print a full PDF report.
               </p>
             </div>
           </div>
@@ -3286,7 +3176,7 @@ export default function App() {
           </p>
 
           <div className="info-grid">
-            <div className="info-card anim-card-stagger" style={{ animationDelay: '0.05s' }}>
+            <div className="info-card">
               <Building2 size={26} color="#1d63dc" />
               <h3>1. Select B.E. Department & Semester</h3>
               <p>
@@ -3294,20 +3184,20 @@ export default function App() {
                 8th); the subject list updates instantly.
               </p>
             </div>
-            <div className="info-card anim-card-stagger" style={{ animationDelay: '0.12s' }}>
+            <div className="info-card">
               <Upload size={26} color="#1d63dc" />
-              <h3>2. Upload VTU PDF or Load Sample</h3>
+              <h3>2. Upload 1 to 8 VTU PDFs</h3>
               <p>
-                Drop your question paper PDF to scan its text and match module
-                concepts, or run VTU PYQ trend analysis directly.
+                Select 1 to 8 PDF question papers and click Analyze Paper to
+                extract and compare questions.
               </p>
             </div>
-            <div className="info-card anim-card-stagger" style={{ animationDelay: '0.19s' }}>
+            <div className="info-card">
               <Layers size={26} color="#1d63dc" />
-              <h3>3. Inspect Concepts & Export PDF</h3>
+              <h3>3. Inspect Repeated Questions & Export</h3>
               <p>
-                Filter repeated questions by Module 1–5 or concept, copy key
-                questions, and download or print the complete PDF report.
+                Filter questions, copy them easily, and download or print the
+                complete PDF report.
               </p>
             </div>
           </div>
@@ -3333,12 +3223,12 @@ export default function App() {
             core concepts across the VTU 2022 CBCS curriculum.
           </p>
 
-          <div className="info-card anim-card-stagger" style={{ marginBottom: '24px' }}>
+          <div className="info-card" style={{ marginBottom: '24px' }}>
             <h3>All B.E. Branches, 1st to 8th Semester</h3>
             <p>
               VTU PYQ Analyzer organizes syllabus subjects by department,
-              semester, and Module 1–5 weightage, helping students target
-              frequently repeated questions and core concepts effectively.
+              semester, and repeated question trends, helping students prepare
+              smartly for VTU exams.
             </p>
           </div>
 
@@ -3352,7 +3242,7 @@ export default function App() {
         </main>
       )}
 
-      {/* Bottom Official Blue Waves */}
+{/* Bottom Official Blue Waves */}
       <svg
         className="bottom-waves"
         viewBox="0 0 1440 220"
