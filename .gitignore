@@ -25,6 +25,10 @@ dist-ssr
 backend/venv/
 backend/__pycache__/
 backend/vtu_pyq.db
+<<<<<<< HEAD
 backend/uploads/*.pdf
 .env
 backend/.env
+=======
+backend/uploads/*.pdf
+>>>>>>> 6cc3f81 (adding new)
