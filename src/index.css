@@ -821,9 +821,9 @@ html, body, #root, .page-wrapper {
   .navbar .nav-links {
     width: 100%;
     order: 3;
-    flex-wrap: wrap;
+    flex-wrap: wrap !important;
     justify-content: flex-start;
-    gap: 10px;
+    gap: 10px !important
   }
   .hero-container {
     grid-template-columns: 1fr !important;
