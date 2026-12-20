@@ -2641,14 +2641,6 @@ export default function App() {
               <ArrowRight size={18} />
             </button>
 
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={handleUseSamplePaper}
-            >
-              <Sparkles size={16} /> Use Sample VTU PDF
-            </button>
-
             {(department || selectedScheme || semester || subject || selectedFiles.length > 0 || reportData) && (
               <button
                 type="button"
