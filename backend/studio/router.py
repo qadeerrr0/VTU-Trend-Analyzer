@@ -24,6 +24,9 @@ from studio.studio_tools import (
     generate_quiz,
     generate_study_report,
     generate_video_overview,
+    normalize_language,
+    normalize_voice_gender,
+    translate_studio_output,
 )
 
 studio_router = APIRouter(prefix="/api/studio", tags=["Exam Buddy"])
@@ -54,7 +57,7 @@ def _save_studio_output(notebook_id: int, user_id: str, material_type: str, titl
             INSERT INTO study_materials (notebook_id, user_id, material_type, title, content_json)
             VALUES (?, ?, ?, ?, ?)
             """,
-            (notebook_id, user_id, material_type, title, json.dumps(payload)),
+            (notebook_id, user_id, material_type, title, json.dumps(payload, ensure_ascii=False)),
         )
         out_id = cur.lastrowid
         conn.commit()
@@ -97,8 +100,16 @@ class StudioGenerateRequest(BaseModel):
     report_type: str = "exam_guide"
     num_questions: int = 20
     difficulty: str = "medium"
+    language: str = "en"
+    voice_gender: str = "female"
+    animation_style: str = "cartoon"
     source_ids: Optional[List[int]] = None
     conversation_id: Optional[int] = None
+
+
+class StudioTranslateRequest(BaseModel):
+    target_language: str = Field(..., min_length=2, max_length=32)
+    voice_gender: Optional[str] = None
 
 
 # ================= DASHBOARD & NOTEBOOKS =================
@@ -265,7 +276,7 @@ def delete_source(notebook_id: int, source_id: int, x_user_id: Optional[str] = H
         conn.close()
 
 
-# ================= EXAM BUDDY CHAT (INSTANT STREAMING + STANDARD) =================
+# ================= EXAM BUDDY CHAT =================
 
 @studio_router.get("/notebooks/{notebook_id}/conversations")
 def list_conversations(notebook_id: int, x_user_id: Optional[str] = Header(None)):
@@ -366,7 +377,7 @@ def stream_chat_with_notebook(notebook_id: int, payload: ChatRequest, x_user_id:
                 cur = c2.cursor()
                 cur.execute(
                     "INSERT INTO chat_messages (conversation_id, notebook_id, user_id, role, content, citations_json) VALUES (?, ?, ?, 'assistant', ?, ?)",
-                    (conv_id, notebook_id, user_id, final_text, json.dumps(citations)),
+                    (conv_id, notebook_id, user_id, final_text, json.dumps(citations, ensure_ascii=False)),
                 )
                 msg_id = cur.lastrowid
                 c2.execute("UPDATE chat_conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = ?", (conv_id,))
@@ -431,7 +442,7 @@ def chat_with_notebook(notebook_id: int, payload: ChatRequest, x_user_id: Option
             answer_mode=payload.answer_mode,
             pyq_context=pyq_ctx,
         )
-    except RuntimeError as err:
+    except Exception as err:
         raise HTTPException(status_code=503, detail=str(err))
 
     conn = get_studio_db_connection()
@@ -439,7 +450,7 @@ def chat_with_notebook(notebook_id: int, payload: ChatRequest, x_user_id: Option
         cur = conn.cursor()
         cur.execute(
             "INSERT INTO chat_messages (conversation_id, notebook_id, user_id, role, content, citations_json) VALUES (?, ?, ?, 'assistant', ?, ?)",
-            (conv_id, notebook_id, user_id, ai_res["content"], json.dumps(ai_res["citations"])),
+            (conv_id, notebook_id, user_id, ai_res["content"], json.dumps(ai_res["citations"], ensure_ascii=False)),
         )
         msg_id = cur.lastrowid
         conn.execute("UPDATE chat_conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = ?", (conv_id,))
@@ -459,7 +470,7 @@ def chat_with_notebook(notebook_id: int, payload: ChatRequest, x_user_id: Option
     }
 
 
-# ================= 4 WORKING EXAM BUDDY STUDIO TOOLS =================
+# ================= STUDIO TOOLS & TRANSLATION =================
 
 @studio_router.get("/notebooks/{notebook_id}/outputs")
 def list_studio_outputs(notebook_id: int, x_user_id: Optional[str] = Header(None)):
@@ -505,6 +516,53 @@ def delete_studio_output(output_id: int, x_user_id: Optional[str] = Header(None)
         return {"deleted": True, "id": output_id}
     finally:
         conn.close()
+
+
+@studio_router.post("/outputs/{output_id}/translate")
+def translate_existing_output(
+    output_id: int,
+    payload: StudioTranslateRequest,
+    x_user_id: Optional[str] = Header(None),
+):
+    user_id = require_user_id(x_user_id)
+    conn = get_studio_db_connection()
+    try:
+        row = conn.execute(
+            "SELECT * FROM study_materials WHERE id = ? AND user_id = ?",
+            (output_id, user_id),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Studio output not found.")
+        row_dict = dict(row)
+        notebook = get_owned_notebook(conn, row_dict["notebook_id"], user_id)
+    finally:
+        conn.close()
+
+    try:
+        original_content = json.loads(row_dict.get("content_json") or "{}")
+    except Exception:
+        original_content = {}
+
+    material_type = row_dict.get("material_type", "")
+    if material_type not in ("audio", "video", "report", "quiz"):
+        raise HTTPException(status_code=400, detail=f"Cannot translate material type '{material_type}'.")
+
+    target_lang = normalize_language(payload.target_language)
+    voice_gender = normalize_voice_gender(payload.voice_gender or original_content.get("voice_gender") or "female")
+
+    try:
+        new_title, new_content = translate_studio_output(
+            notebook=notebook,
+            material_type=material_type,
+            original_content=original_content,
+            target_language=target_lang,
+            voice_gender=voice_gender,
+        )
+    except Exception as err:
+        raise HTTPException(status_code=503, detail=str(err))
+
+    saved = _save_studio_output(row_dict["notebook_id"], user_id, material_type, new_title, new_content)
+    return {"output": saved}
 
 
 def _get_recent_chat_context(conn, notebook_id: int, user_id: str, conversation_id: Optional[int]) -> str:
@@ -595,8 +653,17 @@ def create_audio_overview(notebook_id: int, payload: StudioGenerateRequest, x_us
         notebook_id, user_id, payload.topic_focus, payload.source_ids, payload.conversation_id
     )
     try:
-        result = generate_audio_overview(notebook, chunks, pyq_ctx, payload.topic_focus, payload.length_mode, chat_ctx)
-    except RuntimeError as err:
+        result = generate_audio_overview(
+            notebook=notebook,
+            chunks=chunks,
+            pyq_context=pyq_ctx,
+            topic_focus=payload.topic_focus,
+            length_mode=payload.length_mode,
+            chat_context=chat_ctx,
+            language=normalize_language(payload.language),
+            voice_gender=normalize_voice_gender(payload.voice_gender),
+        )
+    except Exception as err:
         raise HTTPException(status_code=503, detail=str(err))
     saved = _save_studio_output(notebook_id, user_id, "audio", result["title"], result)
     return {"output": saved}
@@ -609,8 +676,18 @@ def create_video_overview(notebook_id: int, payload: StudioGenerateRequest, x_us
         notebook_id, user_id, payload.topic_focus, payload.source_ids, payload.conversation_id
     )
     try:
-        result = generate_video_overview(notebook, chunks, pyq_ctx, payload.topic_focus, payload.length_mode, chat_ctx)
-    except RuntimeError as err:
+        result = generate_video_overview(
+            notebook=notebook,
+            chunks=chunks,
+            pyq_context=pyq_ctx,
+            topic_focus=payload.topic_focus,
+            length_mode=payload.length_mode,
+            chat_context=chat_ctx,
+            language=normalize_language(payload.language),
+            voice_gender=normalize_voice_gender(payload.voice_gender),
+            animation_style=payload.animation_style or "cartoon",
+        )
+    except Exception as err:
         raise HTTPException(status_code=503, detail=str(err))
     saved = _save_studio_output(notebook_id, user_id, "video", result["title"], result)
     return {"output": saved}
@@ -623,8 +700,16 @@ def create_report(notebook_id: int, payload: StudioGenerateRequest, x_user_id: O
         notebook_id, user_id, payload.topic_focus, payload.source_ids, payload.conversation_id
     )
     try:
-        result = generate_study_report(notebook, chunks, pyq_ctx, payload.report_type, payload.topic_focus, chat_ctx)
-    except RuntimeError as err:
+        result = generate_study_report(
+            notebook=notebook,
+            chunks=chunks,
+            pyq_context=pyq_ctx,
+            report_type=payload.report_type,
+            topic_focus=payload.topic_focus,
+            chat_context=chat_ctx,
+            language=normalize_language(payload.language),
+        )
+    except Exception as err:
         raise HTTPException(status_code=503, detail=str(err))
     saved = _save_studio_output(notebook_id, user_id, "report", result["title"], result)
     return {"output": saved}
@@ -639,16 +724,17 @@ def create_quiz(notebook_id: int, payload: StudioGenerateRequest, x_user_id: Opt
     prev_qs = _get_previous_quiz_questions(notebook_id, user_id)
     try:
         result = generate_quiz(
-            notebook,
-            chunks,
-            pyq_ctx,
-            max(20, payload.num_questions),
-            payload.difficulty,
-            payload.topic_focus,
+            notebook=notebook,
+            chunks=chunks,
+            pyq_context=pyq_ctx,
+            num_questions=max(20, payload.num_questions),
+            difficulty=payload.difficulty,
+            topic_focus=payload.topic_focus,
             previous_questions=prev_qs,
             chat_context=chat_ctx,
+            language=normalize_language(payload.language),
         )
-    except RuntimeError as err:
+    except Exception as err:
         raise HTTPException(status_code=503, detail=str(err))
     saved = _save_studio_output(notebook_id, user_id, "quiz", result["title"], result)
     return {"output": saved}

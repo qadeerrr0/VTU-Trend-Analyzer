@@ -965,49 +965,53 @@ def _render_and_pack_video_slides(
     temp_files: List[Path] = []
     segment_files: List[Path] = []
     tts_jobs: List[Tuple[str, Dict[str, Any], str, Path]] = []
-    slide_artifacts: List[Tuple[Dict[str, Path], Path, Path]] = []
+    slide_artifacts: List[Tuple[Path, Path, Path]] = []
 
     try:
         for idx, sl in enumerate(slides, start=1):
             aud_path = MEDIA_DIR / f"_tmp_v_{ts}_{idx}.mp3"
             seg_path = MEDIA_DIR / f"_tmp_v_{ts}_{idx}.mp4"
-            pose_paths = {
-                "rest": MEDIA_DIR / f"_tmp_v_{ts}_{idx}_rest.png",
-                "talk": MEDIA_DIR / f"_tmp_v_{ts}_{idx}_talk.png",
-                "blink": MEDIA_DIR / f"_tmp_v_{ts}_{idx}_blink.png",
-            }
-            temp_files.extend([aud_path, seg_path, *pose_paths.values()])
+            img_path = MEDIA_DIR / f"_tmp_v_{ts}_{idx}_slide.png"
+            temp_files.extend([aud_path, seg_path, img_path])
             segment_files.append(seg_path)
 
             narration = str(sl.get("narration") or sl.get("title") or "Let's learn this concept.")
-            cards = sl.get("cards") or []
-            for pose_key, img_p in pose_paths.items():
-                _render_cartoon_slide_png(
-                    slide_idx=idx,
-                    total_slides=len(slides),
-                    subject_label=subject_label,
-                    title=str(sl.get("title", f"Topic {idx}")),
-                    key_term=str(sl.get("key_term", "")),
-                    cards=cards,
-                    exam_tip=str(sl.get("exam_tip", "")),
-                    language_code=lang,
-                    pose=pose_key,
-                    out_path=img_p,
-                )
-
+            _render_cartoon_slide_png(
+                slide_idx=idx,
+                total_slides=len(slides),
+                subject_label=subject_label,
+                title=str(sl.get("title", f"Topic {idx}")),
+                key_term=str(sl.get("key_term", "")),
+                cards=sl.get("cards") or [],
+                exam_tip=str(sl.get("exam_tip", "")),
+                language_code=lang,
+                pose="talk",
+                out_path=img_path,
+            )
             tts_jobs.append((narration, profile, lang, aud_path))
-            slide_artifacts.append((pose_paths, aud_path, seg_path))
+            slide_artifacts.append((img_path, aud_path, seg_path))
 
         _run_tts_batch(tts_jobs)
-
         durations: List[float] = [_get_media_duration(ffmpeg, aud_p) for _, aud_p, _ in slide_artifacts]
 
-        with ThreadPoolExecutor(max_workers=min(4, len(slide_artifacts))) as pool:
-            futures = [
-                pool.submit(_encode_cartoon_segment, ffmpeg, pose_map, aud_p, seg_p, dur)
-                for (pose_map, aud_p, seg_p), dur in zip(slide_artifacts, durations)
+        def _encode_fast(img_p: Path, aud_p: Path, seg_p: Path) -> None:
+            cmd = [
+                ffmpeg, "-y",
+                "-loop", "1", "-framerate", "1", "-i", str(img_p),
+                "-i", str(aud_p),
+                "-c:v", "libx264", "-preset", "ultrafast", "-tune", "stillimage", "-crf", "30",
+                "-r", "2", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-b:a", "96k", "-ar", "44100", "-ac", "2",
+                "-shortest", "-movflags", "+faststart",
+                str(seg_p),
             ]
-            for fut in futures:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
+            if proc.returncode != 0:
+                raise RuntimeError(f"Video slide rendering failed: {proc.stderr[-250:]}")
+
+        with ThreadPoolExecutor(max_workers=min(4, len(slide_artifacts))) as pool:
+            futs = [pool.submit(_encode_fast, img_p, aud_p, seg_p) for img_p, aud_p, seg_p in slide_artifacts]
+            for fut in futs:
                 fut.result()
 
         _concat_media_files(segment_files, out_path, is_video=True)

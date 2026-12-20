@@ -32,3 +32,5 @@ backend/.env
 =======
 backend/uploads/*.pdf
 >>>>>>> 6cc3f81 (adding new)
+
+backend/uploads/studio_media/
